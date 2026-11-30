@@ -1,0 +1,14 @@
+{
+  "lib/Huff-Console": {
+    "rev": "6ac92bcf9d23a310be6036753f4f69c4a10d1138"
+  },
+  "lib/forge-std": {
+    "rev": "978ac6fadb62f5f0b723c996f64be52eddba6801"
+  },
+  "lib/halmos-cheatcodes": {
+    "rev": "c0d865508c0fee0a11b97732c5e90f9cad6b65a5"
+  },
+  "lib/solady": {
+    "rev": "183a5c9cc3ca982492ae5fcca9e7ed6668ddb6ac"
+  }
+}
