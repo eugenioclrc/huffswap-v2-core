@@ -1,23 +1,23 @@
-extern _MINT_FEE_IF_NOT() stack(4, 0)
+extern _MINT_FEE_IF_NOT() stack(4, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern SQRT() stack(1, 1)
 extern MIN() stack(2, 1) reads(CONTROL_FLOW)
 extern MUL_DIV() stack(3, 1) reads(CONTROL_FLOW)
 extern SAFE_MUL() stack(2, 1) writes(CONTROL_FLOW)
 extern SAFE_SUB_ERR(err) stack(2, 1) writes(CONTROL_FLOW)
-extern _MINT() stack(2, 0) writes(STORAGE)
+extern _MINT() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern _GET_RESERVE0() stack(1, 1)
 extern _GET_RESERVE1() stack(1, 1)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
-extern _MINT_CALCULATE() stack(4, 1) writes(STORAGE)
+extern _MINT_CALCULATE() stack(4, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
-extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE)
+extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern _GET_BLOCK_TIMESTAMP_LAST() stack(1, 1) writes(CONTROL_FLOW)
 extern TOKEN0() stack(0, 1) reads(CONTROL_FLOW)
 extern TOKEN1() stack(0, 1) reads(CONTROL_FLOW)
 extern FACTORY() stack(0, 1) reads(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN0() stack(0, 1) writes(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN1() stack(0, 1) writes(CONTROL_FLOW)
+extern SELF_BALANCE_TOKEN0() stack(0, 1) writes(CONTROL_FLOW, MEMORY)
+extern SELF_BALANCE_TOKEN1() stack(0, 1) writes(CONTROL_FLOW, MEMORY)
 
 const _MINT_EVENT_SIGNATURE
 
@@ -25,6 +25,7 @@ const KLAST_SLOT
 const TOTAL_SUPPLY_SLOT
 const PACKED_RESERVE_SLOT
 const MINIMUM_LIQUIDITY
+const ADDRESS_MASK
 
 fn MINT() -> () {
   LOCK()
@@ -36,21 +37,22 @@ fn MINT() -> () {
   
   balance0 = SELF_BALANCE_TOKEN0()
   balance1 = SELF_BALANCE_TOKEN1()
-  
-  _UPDATE(balance0, balance1, reserve0, reserve1, blockTimestampLast)
 
   // ReservesOutOfSync() = 0x2a2ab278
   amount0 = SAFE_SUB_ERR<0x2a2ab278>(balance0, reserve0)
   amount1 = SAFE_SUB_ERR<0x2a2ab278>(balance1, reserve1)
 
-  _EMIT_MINT(amount0, amount1)
-
+  // same order as UniswapV2 (fee Transfer, Transfer(s), Sync, Mint): indexers rely on it
   _MINT_FEE(reserve0, reserve1)
-  sstore(KLAST_SLOT, SAFE_MUL(balance0, balance1))
-
-  to = calldataload(0x04)
   liquidityToMint = _MINT_CALCULATE(amount0, amount1, reserve0, reserve1)
-  _MINT(to, liquidityToMint)
+  // clean high bits: _MINT uses `to` as a raw storage slot
+  _MINT(and(calldataload(0x04), ADDRESS_MASK), liquidityToMint)
+
+  _UPDATE(balance0, balance1, reserve0, reserve1, blockTimestampLast)
+  // _UPDATE already checked both balances fit in uint112, so this cannot overflow
+  sstore(KLAST_SLOT, mul(balance0, balance1))
+
+  _EMIT_MINT(amount0, amount1)
   mstore(0x00, liquidityToMint)
   UNLOCK()
   return(0x00, 0x20)

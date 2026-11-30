@@ -24,11 +24,11 @@
     0x04 0x1c revert
 
     swapChecksJump:
-      0x44 calldataload           // [to]
-      0x24 calldataload           // [to, amount1Out]
-      0x04 calldataload           // [to, amount1Out, amount0Out]
-      
-      // takes:                      [to, amount1Out, amount0Out]
+      TOKEN1()                    // [token1]
+      TOKEN0()                    // [token1, token0]
+      0x44 calldataload           // [token1, token0, to]
+      0x24 calldataload           // [token1, token0, to, amount1Out]
+      0x04 calldataload           // [token1, token0, to, amount1Out, amount0Out]
       _SWAP_CHECK_INPUTS()
       
       stop

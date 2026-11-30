@@ -1,6 +1,6 @@
 extern LOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
-extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern SAFE_SUB() stack(2, 1) writes(CONTROL_FLOW)
 extern TOKEN0() stack(0, 1) reads(CONTROL_FLOW)
 extern TOKEN1() stack(0, 1) reads(CONTROL_FLOW)
@@ -11,6 +11,7 @@ extern _GET_RESERVE0() stack(1, 1) writes(CONTROL_FLOW)
 extern _GET_RESERVE1() stack(1, 1) writes(CONTROL_FLOW)
 
 const PACKED_RESERVE_SLOT
+const ADDRESS_MASK
 
 fn SKIM() -> () {
   LOCK()
@@ -26,7 +27,7 @@ fn SKIM() -> () {
   skim0 = SAFE_SUB(token0Balance, reserve0)
   skim1 = SAFE_SUB(token1Balance, reserve1)
 
-  skimmer = calldataload(0x04)
+  skimmer = and(calldataload(0x04), ADDRESS_MASK)
   ERC20_TRANSFER(TOKEN0(), skimmer, skim0)
   ERC20_TRANSFER(TOKEN1(), skimmer, skim1)
 

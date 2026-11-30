@@ -15,6 +15,16 @@ interface ITransferMock {
     function safeTransfer(address, address, uint256) external;
 }
 
+contract ReturnsFalseToken {
+    function transfer(address, uint256) external pure returns (bool) {
+        return false;
+    }
+}
+
+contract NoReturnToken {
+    fallback() external {}
+}
+
 contract MathTest is Test {
     ITransferMock transferHelper;
 
@@ -39,5 +49,20 @@ contract MathTest is Test {
 
         transferHelper.safeTransfer(address(mock), address(this), 1 ether);
         assertEq(mock.balanceOf(address(transferHelper)), 9 ether);
+    }
+
+    function test_transferReturnsFalseReverts() public {
+        address token = address(new ReturnsFalseToken());
+        vm.expectRevert(ITransferMock.TransferFailed.selector);
+        transferHelper.safeTransfer(token, address(this), 1 ether);
+    }
+
+    function test_transferNoReturnPasses() public {
+        transferHelper.safeTransfer(address(new NoReturnToken()), address(this), 1 ether);
+    }
+
+    function test_transferRevertingTokenReverts() public {
+        vm.expectRevert(ITransferMock.TransferFailed.selector);
+        transferHelper.safeTransfer(address(mock), address(this), 11 ether);
     }
 }

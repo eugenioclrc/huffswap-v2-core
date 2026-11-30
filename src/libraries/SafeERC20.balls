@@ -18,6 +18,7 @@ fn ERC20_TRANSFER(token, to, amount) {
 
   success = call(gas(), token, 0x00, 0x10, 0x44, 0x00, 0x20)
   // TransferFailed() = 0x90b8ec18
-  REQUIRE<0x90b8ec18>(or(success, eq(mload(0x00), 0x01)))
+  // like UniswapV2: the call must succeed and return nothing or `true`
+  REQUIRE<0x90b8ec18>(and(success, or(eq(mload(0x00), 0x01), iszero(returndatasize()))))
 }
 

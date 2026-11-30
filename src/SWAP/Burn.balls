@@ -1,4 +1,4 @@
-extern _MINT_FEE() stack(2, 0) writes(CONTROL_FLOW) // params /*reserve0, reserve1*/
+extern _MINT_FEE() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS) // params /*reserve0, reserve1*/
 extern MUL_DIV() stack(3, 1) reads(CONTROL_FLOW)
 extern MIN() stack(2, 1) reads(CONTROL_FLOW)
 extern SAFE_MUL() stack(2, 1) writes(CONTROL_FLOW)
@@ -11,21 +11,23 @@ extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
 extern _MINT_CALCULATE() stack(4, 1) writes(STORAGE)
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
 extern ERC20_BALANCE_OF() stack(2, 1) writes(CONTROL_FLOW)
-extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE)
-extern _BURN() stack(2, 0) writes(CONTROL_FLOW)
-extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
+extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern _BURN() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern TOKEN0() stack(0, 1) reads(CONTROL_FLOW)
 extern TOKEN1() stack(0, 1) reads(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN0() stack(0, 1) writes(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN1() stack(0, 1) writes(CONTROL_FLOW)
+extern SELF_BALANCE_TOKEN0() stack(0, 1) writes(CONTROL_FLOW, MEMORY)
+extern SELF_BALANCE_TOKEN1() stack(0, 1) writes(CONTROL_FLOW, MEMORY)
 
 
 const _BURN_EVENT_SIGNATURE
+const _TRANSFER_EVENT_SIGNATURE
 
 const KLAST_SLOT
 const TOTAL_SUPPLY_SLOT
 const PACKED_RESERVE_SLOT
 const MINIMUM_LIQUIDITY
+const ADDRESS_MASK
 
 fn _BURN_AMOUNT() -> (amount) writes (CONTROL_FLOW) {
     // this should be called after call _MINT_FEE
@@ -37,7 +39,7 @@ fn _TOTAL_SUPPLY() -> (totalSupply) writes (CONTROL_FLOW) {
 }
 
 fn BURN() -> () {
-    to = calldataload(0x04) // @notice no hight bytes cleanup
+    to = and(calldataload(0x04), ADDRESS_MASK)
     LOCK()
     burnAmount = _BURN_AMOUNT()
     balance0 = SELF_BALANCE_TOKEN0()
@@ -54,8 +56,9 @@ fn BURN() -> () {
     amount1 = MUL_DIV(burnAmount, balance1, totalSupply)
     
     // InsufficientLiquidityBurned() = 0x749383ad
-    REQUIRE<0x749383ad >(or(amount0, amount1))
-    _BURN(address(), burnAmount)
+    // both amounts > 0, like UniswapV2
+    REQUIRE<0x749383ad>(and(gt(amount0, 0x00), gt(amount1, 0x00)))
+    _BURN_SELF(burnAmount, totalSupply)
     ERC20_TRANSFER(TOKEN0(), to, amount0)
     ERC20_TRANSFER(TOKEN1(), to, amount1)
     _BURN_LAST_UPDATE(reserve0, reserve1, blockTimestampLast)
@@ -63,6 +66,15 @@ fn BURN() -> () {
     UNLOCK()
 
     _BURN_FINAL_RETURN(amount0, amount1, to)
+}
+
+// _BURN(address(), burnAmount) without re-reading storage: burnAmount == sload(address()),
+// and burnAmount <= totalSupply, so the subtraction cannot underflow
+fn _BURN_SELF(burnAmount, totalSupply) -> () {
+    sstore(address(), 0x00)
+    sstore(TOTAL_SUPPLY_SLOT, sub(totalSupply, burnAmount))
+    mstore(0x00, burnAmount)
+    log3(0x00, 0x20, _TRANSFER_EVENT_SIGNATURE, address(), 0x00)
 }
 
 fn _BURN_FINAL_RETURN(amount0, amount1, to) -> () writes (CONTROL_FLOW) {

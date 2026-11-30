@@ -4,15 +4,16 @@ extern _GET_RESERVE1() stack(1, 1) reads(CONTROL_FLOW, STORAGE)
 extern _GET_BLOCK_TIMESTAMP_LAST() stack(1, 1) writes(CONTROL_FLOW)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
-extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE)
+extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
-extern _TRANSFER_IF_NOT_ZERO() stack(3, 0) reads(CONTROL_FLOW) writes(MEMORY)
-extern _UNISWAP_V2_CALL_IF_DATA() stack(3, 0) reads(CONTROL_FLOW) writes(MEMORY)
+extern _TRANSFER_IF_NOT_ZERO() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern _UNISWAP_V2_CALL_IF_DATA() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern TERNARY() stack(3, 1) writes(CONTROL_FLOW)
-extern TOKEN0() stack(0, 1) reads(CONTROL_FLOW)
-extern TOKEN1() stack(0, 1) reads(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN0() stack(0, 1) reads(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN1() stack(0, 1) reads(CONTROL_FLOW)
+extern TOKEN0() stack(0, 1) writes(MEMORY)
+extern TOKEN1() stack(0, 1) writes(MEMORY)
+extern ERC20_BALANCE_OF() stack(2, 1) writes(CONTROL_FLOW, MEMORY)
+extern SELF_BALANCE_TOKEN0() stack(0, 1) writes(CONTROL_FLOW, MEMORY)
+extern SELF_BALANCE_TOKEN1() stack(0, 1) writes(CONTROL_FLOW, MEMORY)
 
 const _MINT_EVENT_SIGNATURE
 const _SWAP_EVENT_SIGNATURE
@@ -24,13 +25,13 @@ const ADDRESS_MASK
 const SIG_uniswapV2Call
 const MINIMUM_LIQUIDITY
 
-fn _SWAP_CHECK_INPUTS(amount0Out, amount1Out, to) -> () reads(CONTROL_FLOW) {
+fn _SWAP_CHECK_INPUTS(amount0Out, amount1Out, to, token0, token1) -> () reads(CONTROL_FLOW) {
   // InsufficientOutputAmount() = 0x42301c23
   REQUIRE<0x42301c23>(or(amount0Out, amount1Out)) // if both are zero it will revert
   
   // InvalidTo() = 0x290fa188
-  toIsTOKEN0 = eq(to, TOKEN0())
-  toIsTOKEN1 = eq(to, TOKEN1())
+  toIsTOKEN0 = eq(to, token0)
+  toIsTOKEN1 = eq(to, token1)
   REQUIRE<0x290fa188>(iszero(or(toIsTOKEN0, toIsTOKEN1)))
 }
 
@@ -38,10 +39,11 @@ fn SWAP() -> () {
   LOCK()
   amount0Out = calldataload(0x04)
   amount1Out = calldataload(0x24)
-  mstore(0x40, amount0Out) // we store in this position it to reuse on sync event and hook call
-  mstore(0x60, amount1Out) // we store in this position it to reuse on sync event and hook call
   to = and(calldataload(0x44), ADDRESS_MASK)
-  _SWAP_CHECK_INPUTS(amount0Out, amount1Out, to)
+  // immutables read once (each read is a codecopy + mload)
+  token0 = TOKEN0()
+  token1 = TOKEN1()
+  _SWAP_CHECK_INPUTS(amount0Out, amount1Out, to, token0, token1)
   
   packedReserveSlot = sload(PACKED_RESERVE_SLOT)
   reserve0 = _GET_RESERVE0(packedReserveSlot)
@@ -51,10 +53,10 @@ fn SWAP() -> () {
   // InsufficientLiquidity() = 0xbb55fd27
   REQUIRE<0xbb55fd27>(and(lt(amount0Out, reserve0), lt(amount1Out, reserve1)))
   
-  _TRANSFER_SWAP_HOOK(to, amount0Out, amount1Out)
+  _TRANSFER_SWAP_HOOK(to, amount0Out, amount1Out, token0, token1)
 
-  balance0 = SELF_BALANCE_TOKEN0()
-  balance1 = SELF_BALANCE_TOKEN1()
+  balance0 = ERC20_BALANCE_OF(token0, address())
+  balance1 = ERC20_BALANCE_OF(token1, address())
   
   // @notice if balances > type(uint112).max it will revert
   _UPDATE(balance0, balance1, reserve0, reserve1, blockTimestampLast)
@@ -74,7 +76,8 @@ fn SWAP() -> () {
 
 fn _CALC_AMOUNT_IN(reserve, balance, amountOut) -> (amountIn) {
   x = sub(reserve, amountOut)
-  amountIn = TERNARY(0x00, gt(x, balance), sub(balance, x))
+  // balance > x ? balance - x : 0
+  amountIn = mul(gt(balance, x), sub(balance, x))
 }
 
 fn KCHECK(balance0, balance1, reserve0, reserve1, amount0In, amount1In) -> () reads(CONTROL_FLOW) writes(STORAGE) {
@@ -85,23 +88,23 @@ fn KCHECK(balance0, balance1, reserve0, reserve1, amount0In, amount1In) -> () re
   k = mul(mul(reserve0, reserve1), 1000000)
   newK = mul(balance0Adjusted, balance1Adjusted)
   // WrongK() = 0x35b01a0f
-  REQUIRE<0x35b01a0f>(gt(newK, k))
+  // newK >= k, like UniswapV2
+  REQUIRE<0x35b01a0f>(iszero(lt(newK, k)))
 }
 
 
 fn _EMIT_SWAP_EVENT(amount0In, amount1In) -> () writes(MEMORY, CONTROL_FLOW) {
   mstore(0x00, amount0In)
   mstore(0x20, amount1In)
-  // next variables are already in memory
-  // mstore(0x40, calldataload(0x04)) // amount0Out
-  // mstore(0x60, calldataload(0x24)) // amount1Out
-  log3(0x00, 0x80, _SWAP_EVENT_SIGNATURE, caller(), calldataload(0x44))
+  // amount0Out, amount1Out: copied here because the transfers and the hook reuse this memory
+  calldatacopy(0x40, 0x04, 0x40)
+  log3(0x00, 0x80, _SWAP_EVENT_SIGNATURE, caller(), and(calldataload(0x44), ADDRESS_MASK))
 }
 
 
-fn _TRANSFER_SWAP_HOOK(to, amount0Out, amount1Out) -> () writes(MEMORY, CONTROL_FLOW) {
-  _TRANSFER_IF_NOT_ZERO(TOKEN0(), to, amount0Out)
-  _TRANSFER_IF_NOT_ZERO(TOKEN1(), to, amount1Out)
+fn _TRANSFER_SWAP_HOOK(to, amount0Out, amount1Out, token0, token1) -> () writes(MEMORY, CONTROL_FLOW) {
+  _TRANSFER_IF_NOT_ZERO(token0, to, amount0Out)
+  _TRANSFER_IF_NOT_ZERO(token1, to, amount1Out)
 
   _UNISWAP_V2_CALL_IF_DATA(to, amount0Out, amount1Out)
 }
