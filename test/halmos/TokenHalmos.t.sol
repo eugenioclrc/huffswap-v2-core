@@ -139,6 +139,7 @@ contract TokenHalmosTest is Test, SymTest {
     }
 
     function testTransferFromInsufficientAllowance(address to, uint256 approval, uint256 amount) public {
+        amount = bound(amount, 1, type(uint256).max);
         approval = bound(approval, 0, amount - 1);
 
         address from = makeAddr("from");
