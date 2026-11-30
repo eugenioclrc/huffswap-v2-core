@@ -4,9 +4,10 @@ extern _SKIP_IF_INFINITY_ALLOWANCE() stack(3, 0)
 // fn TERNARY(true_value, condition, false_value) -> (result) {
 
 const _APPROVAL_EVENT_SIGNATURE
+const ADDRESS_MASK
 
 fn APPROVE() -> () {
-    spender = calldataload(0x04)
+    spender = and(calldataload(0x04), ADDRESS_MASK)
     amount = calldataload(0x24)
 
     allowanceSlot = GET_SLOT_FROM_KEYS(caller(), spender)
@@ -21,8 +22,8 @@ fn APPROVE() -> () {
 
 // allowance(address owner, address spender) view returns (uint256)
 fn ALLOWANCE() -> () {
-    owner = calldataload(0x04)
-    spender = calldataload(0x24)
+    owner = and(calldataload(0x04), ADDRESS_MASK)
+    spender = and(calldataload(0x24), ADDRESS_MASK)
 
     allowanceSlot = GET_SLOT_FROM_KEYS(owner, spender)
     allowanceAmount = sload(allowanceSlot)

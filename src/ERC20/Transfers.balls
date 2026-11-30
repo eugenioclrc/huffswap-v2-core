@@ -6,7 +6,7 @@ const _TRANSFER_EVENT_SIGNATURE
 const ADDRESS_MASK
 
 fn BALANCE_OF() -> () {
-    owner = calldataload(0x04)
+    owner = and(calldataload(0x04), ADDRESS_MASK)
     ownerBalance = sload(owner)
     mstore(0x00, ownerBalance)
     return(0x00, 0x20)

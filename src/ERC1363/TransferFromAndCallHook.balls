@@ -26,5 +26,6 @@ fn _DO_TRANSFER_FROM_CALL(to, shiftedFunctionSig) -> () reads(MEMORY, CONTROL_FL
     ret = mload(0x00)
     // error Receiver_transferReceived_rejected() = 0x85b16394
     // __FUNC_SIG("onTransferReceived(address,address,uint256,bytes)") 0xe0 shl
-    REQUIRE<0x85b16394>(eq(ret, shiftedFunctionSig))
+    // a call to an address without code returns nothing and leaves mem[0x00] stale: require a full word
+    REQUIRE<0x85b16394>(and(eq(ret, shiftedFunctionSig), gt(returndatasize(), 0x1f)))
 }

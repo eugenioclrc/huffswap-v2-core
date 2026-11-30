@@ -5,8 +5,8 @@ fn ERC20_BALANCE_OF(token, account) -> (amount) {
   mstore(0x14, account) // Store the `account` argument.
   
   success = staticcall(gas(), token, 0x10, 0x24, 0x00, 0x20)
-  // ReadBalanceFail() = 0x3dd82487
-  REQUIRE<0x3dd82487>(success)
+  // ReadBalanceFail() = 0x3dd82487; no code or short returndata would leave mem[0x00] stale
+  REQUIRE<0x3dd82487>(and(success, gt(returndatasize(), 0x1f)))
   amount = mload(0x00)
 }
 

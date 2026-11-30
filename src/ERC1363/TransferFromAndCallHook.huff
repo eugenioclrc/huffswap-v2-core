@@ -15,6 +15,10 @@
     0x0                         // [shiftedFunctionSig, 0x0]
     mload                       // [shiftedFunctionSig, ret]
     eq                          // [eq(ret, shiftedFunctionSig)]
+    returndatasize              // [eq(ret, shiftedFunctionSig), returndatasize()]
+    0x1f                        // [eq(ret, shiftedFunctionSig), returndatasize(), 0x1f]
+    lt                          // [eq(ret, shiftedFunctionSig), lt(0x1f, returndatasize())]
+    and                         // [and(lt(0x1f, returndatasize()), eq(ret, shiftedFunctionSig))]
     REQUIRE(0x85b16394)         // []
     // returns:                    []
 }

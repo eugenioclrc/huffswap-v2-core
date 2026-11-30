@@ -76,7 +76,7 @@ contract Receiver1363 {
 /// Symbolic checks on the real pair (src/LPToken.huff). Every check starts from a symbolic state
 /// (storage written with symbolic values that satisfy the stated invariants) and runs one call, so a
 /// PASS is an inductive step: the invariant holds after any single call from any such state.
-/// check_* must PASS; cex_* are the counterexamples found (they FAIL until fixed); slow_* need z3.
+/// check_* must PASS; slow_* need z3.
 /// Run through formal-verification.sh.
 contract PairHalmosTest is Test, SymTest {
     uint256 constant TS = 1 << 160;
@@ -359,19 +359,20 @@ contract PairHalmosTest is Test, SymTest {
         assert(_ld(s) == v);
     }
 
-    /// transferFromAndCall to an address without code reverts for every caller
-    function check_transferFromAndCallToNoCode(address from, address to, uint256 amount) public {
+    /// transferFromAndCall to an address without code reverts, for any spender
+    function check_transferFromAndCallToNoCode(address spender, address from, address to, uint256 amount) public {
         vm.assume(to.code.length == 0 && uint160(to) > 0xffff);
         _st(TS, type(uint256).max);
         _st(_a(from), amount);
-        _st(_allowSlot(from, address(this)), type(uint256).max);
+        _st(_allowSlot(from, spender), type(uint256).max);
+        vm.prank(spender);
         (bool ok,) = pair.call(abi.encodeWithSignature("transferFromAndCall(address,address,uint256)", from, to, amount));
         assert(!ok);
     }
 
     /// Solidity (and UniswapV2Pair) clean address arguments: approve(spender) with dirty upper
     /// bits sets the allowance of address(uint160(spender))
-    function cex_approveCleansSpender(address owner, uint256 rawSpender, uint256 amount) public {
+    function check_approveCleansSpender(address owner, uint256 rawSpender, uint256 amount) public {
         vm.prank(owner);
         (bool ok,) = pair.call(abi.encodeWithSelector(IPair.approve.selector, rawSpender, amount));
         assert(ok);
@@ -379,7 +380,7 @@ contract PairHalmosTest is Test, SymTest {
     }
 
     /// balanceOf(owner) with dirty upper bits reads the balance of address(uint160(owner))
-    function cex_balanceOfCleansOwner(uint256 rawOwner) public {
+    function check_balanceOfCleansOwner(uint256 rawOwner) public {
         _st(TS, _sym("ts"));
         _st(KLAST, _sym("kLast"));
         _st(PACKED, _sym("packed"));
@@ -390,7 +391,7 @@ contract PairHalmosTest is Test, SymTest {
     }
 
     /// ERC1363: transferAndCall to an address without code must revert (it cannot accept)
-    function cex_transferAndCallToNoCode(address from, address to, uint256 amount) public {
+    function check_transferAndCallToNoCode(address from, address to, uint256 amount) public {
         vm.assume(to.code.length == 0 && uint160(to) > 0xffff);
         _st(TS, type(uint256).max);
         _st(_a(from), amount);
@@ -399,19 +400,8 @@ contract PairHalmosTest is Test, SymTest {
         assert(!ok);
     }
 
-    /// same, for callers that can exist (the stale-memory compare only passes for caller < 2^32)
-    function check_transferAndCallToNoCodeRealCaller(address from, address to, uint256 amount) public {
-        vm.assume(uint160(from) > type(uint32).max);
-        cex_transferAndCallToNoCode(from, to, amount);
-    }
-
-    function check_approveAndCallToNoCodeRealCaller(address owner, address spender, uint256 amount) public {
-        vm.assume(uint160(owner) > type(uint32).max);
-        cex_approveAndCallToNoCode(owner, spender, amount);
-    }
-
     /// ERC1363: approveAndCall to an address without code must revert
-    function cex_approveAndCallToNoCode(address owner, address spender, uint256 amount) public {
+    function check_approveAndCallToNoCode(address owner, address spender, uint256 amount) public {
         vm.assume(spender.code.length == 0 && uint160(spender) > 0xffff);
         vm.prank(owner);
         (bool ok,) = pair.call(abi.encodeWithSelector(IPair.approveAndCall.selector, spender, amount));
@@ -638,7 +628,7 @@ contract PairHalmosTest is Test, SymTest {
 
     /// a token whose balanceOf returns no data (or has no code) makes every pair call that reads
     /// balances revert, like UniswapV2's abi decoding does
-    function cex_shortBalanceOfReverts(uint8 op, uint256 rawTo) public {
+    function check_shortBalanceOfReverts(uint8 op, uint256 rawTo) public {
         address to = address(uint160(rawTo));
         vm.assume(to != pair && to != address(t0) && to != address(t1));
         S memory x = _amm();

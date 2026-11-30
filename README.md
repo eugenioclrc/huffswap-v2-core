@@ -32,10 +32,10 @@ Most of the pair and its LP token are written in [BALLS](https://github.com/euge
 
 Measured against `UniswapV2Pair` from the same state (details in [Benchmarks](#benchmarks)):
 
-- `swap` is 15.4% to 18.2% cheaper, depending on whether it is the first swap in the block.
-- `mint` is 23.7% cheaper and `burn` is 21.6% cheaper.
-- Deploying a pair costs 1,612,899 gas instead of 2,657,678 (create + initialize), which is 39.3% less.
-- Runtime bytecode is 7,243 bytes instead of 11,293 (35.9% smaller).
+- `swap` is 15.3% to 18.1% cheaper, depending on whether it is the first swap in the block.
+- `mint` is 23.7% cheaper and `burn` is 21.5% cheaper.
+- Deploying a pair costs 1,652,897 gas instead of 2,657,678 (create + initialize), which is 37.8% less.
+- Runtime bytecode is 7,428 bytes instead of 11,293 (34.2% smaller).
 - Pair addresses follow `UniswapV2Library.pairFor`, so the UniswapV2 periphery works with a new `INIT_CODE_HASH` (except the `permit` functions).
 - The LP token also implements ERC1363 and ERC165.
 
@@ -67,18 +67,18 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 
 | Function | UniswapV2 | HuffSwap | Saved | % |
 |---|---:|---:|---:|---:|
-| `swap` (first in the block) | 83,678 | 70,831 | 12,847 | 15.4% |
-| `swap` (later in the same block) | 68,753 | 56,254 | 12,499 | 18.2% |
-| `swap` with callback (flash swap) | 88,890 | 75,719 | 13,171 | 14.8% |
-| `mint` (add liquidity) | 152,030 | 115,958 | 36,072 | 23.7% |
-| `burn` (remove liquidity) | 178,089 | 139,710 | 38,379 | 21.6% |
-| `sync` | 62,440 | 52,063 | 10,377 | 16.6% |
-| `skim` | 87,201 | 75,790 | 11,411 | 13.1% |
+| `swap` (first in the block) | 83,678 | 70,853 | 12,825 | 15.3% |
+| `swap` (later in the same block) | 68,753 | 56,276 | 12,477 | 18.1% |
+| `swap` with callback (flash swap) | 88,890 | 75,741 | 13,149 | 14.8% |
+| `mint` (add liquidity) | 152,030 | 115,980 | 36,050 | 23.7% |
+| `burn` (remove liquidity) | 178,089 | 139,754 | 38,335 | 21.5% |
+| `sync` | 62,440 | 52,085 | 10,355 | 16.6% |
+| `skim` | 87,201 | 75,812 | 11,389 | 13.1% |
 | `transfer` | 57,095 | 56,340 | 755 | 1.3% |
 | `transferFrom` | 60,857 | 59,661 | 1,196 | 2.0% |
-| `approve` | 51,697 | 51,349 | 348 | 0.7% |
-| Deploy a pair (create + initialize) | 2,657,678 | 1,612,899 | 1,044,779 | 39.3% |
-| Runtime bytecode (bytes) | 11,293 | 7,243 | 4,050 | 35.9% |
+| `approve` | 51,697 | 51,355 | 342 | 0.7% |
+| Deploy a pair (create + initialize) | 2,657,678 | 1,652,897 | 1,004,781 | 37.8% |
+| Runtime bytecode (bytes) | 11,293 | 7,428 | 3,865 | 34.2% |
 
 <details>
 <summary>View functions</summary>
@@ -86,8 +86,8 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 | Function | UniswapV2 | HuffSwap | Saved | % |
 |---|---:|---:|---:|---:|
 | `getReserves` | 5,933 | 5,731 | 202 | 3.4% |
-| `balanceOf` | 7,879 | 7,644 | 235 | 3.0% |
-| `allowance` | 10,274 | 9,993 | 281 | 2.7% |
+| `balanceOf` | 7,879 | 7,650 | 229 | 2.9% |
+| `allowance` | 10,274 | 10,005 | 269 | 2.6% |
 | `totalSupply` | 5,455 | 5,309 | 146 | 2.7% |
 | `kLast` | 5,455 | 5,309 | 146 | 2.7% |
 | `price0CumulativeLast` | 5,454 | 5,309 | 145 | 2.7% |
@@ -103,7 +103,7 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 
 | What | Cost |
 |---|---:|
-| `factory.createPair` (`test/Factory.gas.t.sol`) | 1,585,547 gas |
+| `factory.createPair` (`test/Factory.gas.t.sol`) | 1,622,664 gas |
 | `./build.sh` with no source changes | 0.8 s |
 | `FORCE=1 ./build.sh` (full rebuild) | ~7 s |
 
@@ -123,7 +123,7 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 **Deployment**
 
 - **CREATE2 with a constant initcode.** The pair constructor takes no arguments: it reads `token0`/`token1` from `factory.parameters()`, which the factory keeps in transient storage during `createPair`. Pair addresses are therefore compatible with `UniswapV2Library.pairFor`.
-- **Small runtime** (7,243 bytes). Deployed code costs 200 gas per byte, which is most of what `createPair` pays.
+- **Small runtime** (7,428 bytes). Deployed code costs 200 gas per byte, which is most of what `createPair` pays.
 
 **Tooling**
 
@@ -179,11 +179,18 @@ systemd-run --scope -p MemoryLimit=14000M ./build.sh
 
 ### Formal verification
 
-Symbolic tests live in `test/halmos/` and run with [Halmos](https://github.com/a16z/halmos):
+Symbolic tests live in `test/halmos/` and run with [Halmos](https://github.com/a16z/halmos) (about 5 minutes, solver memory capped at 3 GB):
 
 ```bash
-sh formal-verification.sh
+bash formal-verification.sh
 ```
+
+Each check starts from any symbolic state that satisfies the pair's invariants and runs one call: token accounting and storage frame for every entry point, reserves and TWAP after `sync`/`mint`/`burn`/`swap`, the fee-adjusted K inequality, reentrancy, ERC1363 hooks, the factory and SafeMath.
+
+`forge test` also runs two kinds of property tests:
+
+- `test/invariant/`: random sequences of mint, burn, swap, flash swap, sync, skim and transfers on HuffSwap and `UniswapV2Pair` side by side, comparing the full state after every step.
+- `test/Regressions.t.sol`: one fuzz property per bug ever fixed in the pair. `REGRESSION_REV=<commit>` runs them against an older pair.
 
 ## Using it with UniswapV2 periphery
 
@@ -220,6 +227,8 @@ test/
   LP.parity.t.sol  Behavior parity with UniswapV2Pair
   *.gas.t.sol      Gas measurements, including Comparison.gas.t.sol
   halmos/          Symbolic tests for formal verification
+  invariant/       Stateful differential fuzzing against UniswapV2Pair
+  Regressions.t.sol  One property test per fixed bug
   UniswapV2Pair.json  Reference UniswapV2Pair artifact
 pair.bytecode      Compiled pair bytecode embedded in the factory
 build.sh           Regenerates Huff from BALLS and rebuilds the bytecode

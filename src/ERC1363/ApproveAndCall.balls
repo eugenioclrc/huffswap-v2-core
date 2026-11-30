@@ -8,7 +8,7 @@ const SIG_onApprovalReceived
 const ADDRESS_MASK
 
 fn APPROVE_AND_CALL() -> () {
-  spender = calldataload(0x04)
+  spender = and(calldataload(0x04), ADDRESS_MASK)
   amount = calldataload(0x24)
 
   slot = GET_SLOT_FROM_KEYS(caller(), spender)
@@ -39,5 +39,6 @@ fn _APPROVE_HOOK(spender) -> () reads(CONTROL_FLOW, MEMORY) {
   ret = mload(0x00)
   // error Receiver_transferReceived_rejected() = 0x81cbe4db
   // __FUNC_SIG("onApprovalReceived(address,uint256,bytes)") 0xe0 shl
-  REQUIRE<0x81cbe4db>(eq(ret, shiftedFunctionSig))
+  // a call to an address without code returns nothing and leaves mem[0x00] stale: require a full word
+  REQUIRE<0x81cbe4db>(and(eq(ret, shiftedFunctionSig), gt(returndatasize(), 0x1f)))
 }
