@@ -185,7 +185,7 @@ Symbolic tests live in `test/halmos/` and run with [Halmos](https://github.com/a
 bash formal-verification.sh
 ```
 
-Each check starts from any symbolic state that satisfies the pair's invariants and runs one call: token accounting and storage frame for every entry point, reserves and TWAP after `sync`/`mint`/`burn`/`swap`, the fee-adjusted K inequality, reentrancy, ERC1363 hooks, the factory and SafeMath.
+Each check starts from any symbolic state that satisfies the pair's invariants and runs one call: token accounting and storage frame for every entry point, reserves and TWAP after `sync`/`mint`/`burn`/`swap`, reentrancy, ERC1363 hooks, the factory and SafeMath. The fee-adjusted K inequality of `swap` is nonlinear: halmos proves it only for balances below 2^48 wei; for real amounts it rests on the contract computing the same expression as UniswapV2 (no overflow below 2^112) and on the differential fuzzing below, with amounts up to 10^27.
 
 `forge test` also runs two kinds of property tests:
 
