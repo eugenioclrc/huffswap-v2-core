@@ -1,12 +1,12 @@
 // balls-insert-start
 #define macro SKIM() = takes(0) returns(0) {
     // takes:                      []
+    LOCK()                      // []
     [PACKED_RESERVE_SLOT]       // [PACKED_RESERVE_SLOT]
-    LOCK()                      // [PACKED_RESERVE_SLOT]
     sload                       // [packedReserveSlot]
-    [ADDRESS_MASK]              // [packedReserveSlot, ADDRESS_MASK]
-    0x4                         // [packedReserveSlot, ADDRESS_MASK, 0x4]
-    calldataload                // [packedReserveSlot, ADDRESS_MASK, calldataload(0x4)]
+    0x4                         // [packedReserveSlot, 0x4]
+    calldataload                // [packedReserveSlot, calldataload(0x4)]
+    [ADDRESS_MASK]              // [packedReserveSlot, calldataload(0x4), ADDRESS_MASK]
     and                         // [packedReserveSlot, skimmer]
     dup2                        // [packedReserveSlot, skimmer, packedReserveSlot]
     _GET_RESERVE0()             // [packedReserveSlot, skimmer, reserve0]

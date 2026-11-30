@@ -1,8 +1,8 @@
 // balls-insert-start
 #define macro SYNC() = takes(0) returns(0) {
     // takes:                      []
+    LOCK()                      // []
     [PACKED_RESERVE_SLOT]       // [PACKED_RESERVE_SLOT]
-    LOCK()                      // [PACKED_RESERVE_SLOT]
     sload                       // [packedReserveSlot]
     dup1                        // [packedReserveSlot, packedReserveSlot]
     _GET_RESERVE0()             // [packedReserveSlot, reserve0]
