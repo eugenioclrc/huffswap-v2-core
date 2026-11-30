@@ -1,12 +1,10 @@
 // extern () stack(3, 0) reads(CONTROL_FLOW)
 #define macro _UPDATE_CUMULATIVE_IFNEED() = takes(3) returns(0) {
     // takes:                      [reserve1, reserve0, timeElapsed]
-    dup3                    // [reserve1, reserve0, timeElapsed, reserve1]  
-    dup3                    // [reserve1, reserve0, timeElapsed, reserve1, reserve0]
-    dup3                    // [reserve1, reserve0, timeElapsed, reserve1, reserve0, timeElapsed]
-    or                      // [reserve1, reserve0, timeElapsed, reserve1, reserve0 | timeElapsed]
-    or                      // [reserve1, reserve0, timeElapsed, reserve1 | reserve0 | timeElapsed]
-    iszero                  // [reserve1, reserve0, timeElapsed, (reserve1 | reserve0 | timeElapsed) == 0]
+    // skip when timeElapsed == 0 (every call after the first in a block): saves 2 SLOAD + 2 SSTORE.
+    // ponytail: zero reserves are not checked here; that only happens on the first mint, and EVM div by 0 yields 0, so nothing is added
+    dup1                    // [reserve1, reserve0, timeElapsed, timeElapsed]
+    iszero                  // [reserve1, reserve0, timeElapsed, timeElapsed == 0]
     skipCumulativeUpdate jumpi
     // takes:                      [reserve1, reserve0, timeElapsed]
     _UPDATE_CUMULATIVE()
@@ -20,21 +18,14 @@
 // balls-insert-start
 #define macro ENCODE_UQ112() = takes(1) returns(1) {
     // takes:                      [r]
-    0x10000000000000000000000000000
-    //                             [r, 0x10000000000000000000000000000]
-    mul                         // [mul(0x10000000000000000000000000000, r)]
-    0xffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-    //                             [mul(0x10000000000000000000000000000, r), maskUint224]
-    and                         // [encoded]
+    0x70                        // [r, 0x70]
+    shl                         // [encoded]
     // returns:                    [encoded]
 }
 
 #define macro UQ_DIV() = takes(2) returns(1) {
     // takes:                      [y, x]
-    div                         // [div(x, y)]
-    0xffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-    //                             [div(x, y), maskUint224]
-    and                         // [z]
+    div                         // [z]
     // returns:                    [z]
 }
 
@@ -53,32 +44,28 @@
 
 #define macro _UPDATE() = takes(5) returns(0) {
     // takes:                      [blockTimestampLast, reserve1, reserve0, balance1, balance0]
-    swap3                       // [blockTimestampLast, balance0, reserve0, balance1, reserve1]
-    swap1                       // [blockTimestampLast, balance0, reserve0, reserve1, balance1]
-    swap2                       // [blockTimestampLast, balance0, balance1, reserve1, reserve0]
+    swap2                       // [blockTimestampLast, reserve1, balance0, balance1, reserve0]
+    swap3                       // [blockTimestampLast, reserve0, balance0, balance1, reserve1]
+    swap4                       // [reserve1, reserve0, balance0, balance1, blockTimestampLast]
+    swap2                       // [reserve1, reserve0, blockTimestampLast, balance1, balance0]
     0xffffffffffffffffffffffffffff
-    //                             [blockTimestampLast, balance0, balance1, reserve1, reserve0, 0xffffffffffffffffffffffffffff]
-    dup5                        // [blockTimestampLast, balance0, balance1, reserve1, reserve0, 0xffffffffffffffffffffffffffff, balance0]
-    gt                          // [blockTimestampLast, balance0, balance1, reserve1, reserve0, gt(balance0, 0xffffffffffffffffffffffffffff)]
-    iszero                      // [blockTimestampLast, balance0, balance1, reserve1, reserve0, notOverflowBalance0]
-    REQUIRE(0x35278d12)         // [blockTimestampLast, balance0, balance1, reserve1, reserve0]
-    0xffffffff                  // [blockTimestampLast, balance0, balance1, reserve1, reserve0, 0xffffffff]
-    dup4                        // [blockTimestampLast, balance0, balance1, reserve1, reserve0, 0xffffffff, balance1]
-    swap6                       // [balance1, balance0, balance1, reserve1, reserve0, 0xffffffff, blockTimestampLast]
-    timestamp                   // [balance1, balance0, balance1, reserve1, reserve0, 0xffffffff, blockTimestampLast, timestamp()]
-    sub                         // [balance1, balance0, balance1, reserve1, reserve0, 0xffffffff, sub(timestamp(), blockTimestampLast)]
-    and                         // [balance1, balance0, balance1, reserve1, reserve0, timeElapsed]
-    0xffffffffffffffffffffffffffff
-    //                             [balance1, balance0, balance1, reserve1, reserve0, timeElapsed, 0xffffffffffffffffffffffffffff]
-    dup7                        // [balance1, balance0, balance1, reserve1, reserve0, timeElapsed, 0xffffffffffffffffffffffffffff, balance1]
-    gt                          // [balance1, balance0, balance1, reserve1, reserve0, timeElapsed, gt(balance1, 0xffffffffffffffffffffffffffff)]
-    iszero                      // [balance1, balance0, balance1, reserve1, reserve0, timeElapsed, notOverflowBalance1]
-    REQUIRE(0x35278d12)         // [balance1, balance0, balance1, reserve1, reserve0, timeElapsed]
+    //                             [reserve1, reserve0, blockTimestampLast, balance1, balance0, 0xffffffffffffffffffffffffffff]
+    dup3                        // [reserve1, reserve0, blockTimestampLast, balance1, balance0, 0xffffffffffffffffffffffffffff, balance1]
+    dup3                        // [reserve1, reserve0, blockTimestampLast, balance1, balance0, 0xffffffffffffffffffffffffffff, balance1, balance0]
+    or                          // [reserve1, reserve0, blockTimestampLast, balance1, balance0, 0xffffffffffffffffffffffffffff, or(balance0, balance1)]
+    gt                          // [reserve1, reserve0, blockTimestampLast, balance1, balance0, gt(or(balance0, balance1), 0xffffffffffffffffffffffffffff)]
+    iszero                      // [reserve1, reserve0, blockTimestampLast, balance1, balance0, iszero(gt(or(balance0, balance1), 0xffffffffffffffffffffffffffff))]
+    REQUIRE(0x35278d12)         // [reserve1, reserve0, blockTimestampLast, balance1, balance0]
+    dup2                        // [reserve1, reserve0, blockTimestampLast, balance1, balance0, balance1]
+    dup2                        // [reserve1, reserve0, blockTimestampLast, balance1, balance0, balance1, balance0]
+    _UPDATE_PACKED_RESERVE()    // [reserve1, reserve0, blockTimestampLast, balance1, balance0]
+    _EMIT_SYNC()                // [reserve1, reserve0, blockTimestampLast]
+    timestamp                   // [reserve1, reserve0, blockTimestampLast, timestamp()]
+    sub                         // [reserve1, reserve0, sub(timestamp(), blockTimestampLast)]
+    0xffffffff                  // [reserve1, reserve0, sub(timestamp(), blockTimestampLast), 0xffffffff]
+    and                         // [reserve1, reserve0, timeElapsed]
     _UPDATE_CUMULATIVE_IFNEED()
-    //                             [balance1, balance0, balance1]
-    dup2                        // [balance1, balance0, balance1, balance0]
-    _UPDATE_PACKED_RESERVE()    // [balance1, balance0]
-    _EMIT_SYNC()                // []
+    //                             []
     // returns:                    []
 }
 

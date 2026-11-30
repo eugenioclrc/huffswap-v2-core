@@ -2,7 +2,7 @@
 pragma solidity ^0.8.13;
 
 import {Test, console, Vm} from "forge-std/Test.sol";
-import {compile} from "./Deploy.sol";
+import {compile, deployPair} from "./Deploy.sol";
 
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 
@@ -25,19 +25,13 @@ contract LpMintTest is Test {
     bytes32 constant PACKED_RESERVE_SLOT = bytes32(uint256(0x010000000000000000000000000000000000000002));
     bytes32 constant P0CUMULATIVE_SLOT = bytes32(uint256(0x010000000000000000000000000000000000000003));
     bytes32 constant P1CUMULATIVE_SLOT = bytes32(uint256(0x010000000000000000000000000000000000000004));
-    bytes32 constant LOCKED_SLOT = bytes32(uint256(0x010000000000000000000000000000000000000005));
+    bytes32 constant LOCKED_SLOT = bytes32(0); // transient storage
 
     ILPToken lptoken;
     ILPToken uni;
 
     function setUp() public {
-        bytes memory bytecode = vm.compile("src/LPToken.huff");
-        bytecode = abi.encodePacked(bytecode, abi.encode(FACTORY, TOKEN0, TOKEN1));
-
-        ILPToken _token;
-        assembly {
-            _token := create(0, add(bytecode, 0x20), mload(bytecode))
-        }
+        ILPToken _token = ILPToken(deployPair(vm, "src/LPToken.huff", FACTORY, TOKEN0, TOKEN1));
         lptoken = _token;
 
         address factoryUni = makeAddr("FACTORY_UNI");
@@ -101,16 +95,16 @@ contract LpMintTest is Test {
         setBalance(TOKEN0, 1004);
         setBalance(TOKEN1, 1000);
 
-        vm.expectEmit(true, true, true, true);
-        emit ILPToken.Sync(1004, 1000);
-        vm.expectEmit(true, true, true, true);
-        emit ILPToken.Mint(address(this), 1004, 1000);
-
+        // same order as UniswapV2
         vm.expectEmit(true, true, true, true);
         // liquidity burned to address 0 due first deposit
         emit IERC20.Transfer(address(0), address(0), 1000);
         vm.expectEmit(true, true, true, true);
         emit IERC20.Transfer(address(0), user, 1);
+        vm.expectEmit(true, true, true, true);
+        emit ILPToken.Sync(1004, 1000);
+        vm.expectEmit(true, true, true, true);
+        emit ILPToken.Mint(address(this), 1004, 1000);
 
         lptoken.mint(user);
 

@@ -15,7 +15,6 @@ fn TRANSFER_FROM_AND_CALL() -> () {
     to = and(calldataload(0x24), ADDRESS_MASK)
     amount = calldataload(0x44)
 
-    fromBalance = sload(from)
     // caller() is the spender
     _USE_ALLOWANCE(from, caller(), amount)
     

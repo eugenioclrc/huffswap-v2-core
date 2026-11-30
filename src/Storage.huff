@@ -1,10 +1,4 @@
 // constants
-#define constant FACTORY = 0xc00ffec00ffec00ffec00ffec00ffec00ffec00f
-
-#define constant TOKEN0 =  0xbeefbeefbeefbeefbeefbeefbeefbeefbeefbeef
-#define constant TOKEN1 =  0xc0dec0dec0dec0dec0dec0dec0dec0dec0dec0de
-
-// constants
 #define constant MINIMUM_LIQUIDITY = 0x3e8 // min liquidity = 1000;
 
 // offsets
@@ -17,5 +11,6 @@
 #define constant PACKED_RESERVE_SLOT = 0x10000000000000000000000000000000000000002
 #define constant P0CUMULATIVE_SLOT   = 0x10000000000000000000000000000000000000003
 #define constant P1CUMULATIVE_SLOT   = 0x10000000000000000000000000000000000000004
-// transient storage slot (tload/tstore), see ReentrancyGuard.huff
-#define constant LOCKED_SLOT         = 0x10000000000000000000000000000000000000005
+// transient storage slot (tload/tstore), see ReentrancyGuard.huff. Transient storage has its own
+// namespace, so slot 0 cannot collide with balances and compiles to PUSH0
+#define constant LOCKED_SLOT         = 0x00

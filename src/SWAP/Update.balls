@@ -1,5 +1,5 @@
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
-extern _UPDATE_CUMULATIVE_IFNEED() stack(3, 0) reads(CONTROL_FLOW)
+extern _UPDATE_CUMULATIVE_IFNEED() stack(3, 0) writes(CONTROL_FLOW, STORAGE)
 
 const FACTORY
 const PACKED_RESERVE_SLOT
@@ -13,10 +13,8 @@ const P1CUMULATIVE_SLOT
 fn _UPDATE(balance0, balance1, reserve0, reserve1, blockTimestampLast) -> () {  
   // if (balance0 > type(uint112).max || balance1 > type(uint112).max) revert Overflow();
   // bytes4(keccak256("Overflow()")) == 0x35278d12
-  notOverflowBalance0 = iszero(gt(balance0, 0xffffffffffffffffffffffffffff))
-  notOverflowBalance1 = iszero(gt(balance1, 0xffffffffffffffffffffffffffff))
-  REQUIRE<0x35278d12>(notOverflowBalance0)
-  REQUIRE<0x35278d12>(notOverflowBalance1)
+  // or(balance0, balance1) > max112 iff either one is
+  REQUIRE<0x35278d12>(iszero(gt(or(balance0, balance1), 0xffffffffffffffffffffffffffff)))
 
   _EMIT_SYNC(balance0, balance1)
   _UPDATE_PACKED_RESERVE(balance0, balance1)
@@ -62,12 +60,12 @@ fn _UPDATE_CUMULATIVE(timeElapsed, reserve0, reserve1) -> (timeElapsed, reserve0
   sstore(P1CUMULATIVE_SLOT, add(p1, p1cumulative))
 }
 
+// r < 2^112 (reserves are uint112), so the uint224 mask is a no-op
 fn ENCODE_UQ112(r) -> (encoded) {
-  maskUint224 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-  encoded = and(mul(r, 0x10000000000000000000000000000), maskUint224)
+  encoded = shl(112, r)
 }
 
+// x < 2^224, so x / y < 2^224 too
 fn UQ_DIV(x, y) -> (z) {
-  maskUint224 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-  z = and(div(x, y), maskUint224)
+  z = div(x, y)
 }
