@@ -43,8 +43,7 @@ Measured against `UniswapV2Pair` from the same state (details in [Benchmarks](#b
 
 - [Benchmarks](#benchmarks)
   - [vs UniswapV2](#vs-uniswapv2)
-  - [vs the previous version](#vs-the-previous-version)
-  - [Factory, dispatcher and build](#factory-dispatcher-and-build)
+  - [Factory and build](#factory-and-build)
 - [Optimizations](#optimizations)
 - [Getting started](#getting-started)
 - [Using it with UniswapV2 periphery](#using-it-with-uniswapv2-periphery)
@@ -100,57 +99,35 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 
 </details>
 
-### vs the previous version
+### Factory and build
 
-The same test run against the pair at commit `b9c2d9b` (before the [optimizations](#optimizations) below). That version deployed with constructor arguments, so its deploy row is a plain `CREATE` with the arguments appended.
-
-| Function | b9c2d9b | Now | Change | % |
-|---|---:|---:|---:|---:|
-| `swap` (first in the block) | 70,968 | 70,831 | −137 | −0.2% |
-| `swap` (later in the same block) | 60,859 | 56,254 | −4,605 | −7.6% |
-| `swap` with callback | 75,856 | 75,719 | −137 | −0.2% |
-| `mint` | 116,063 | 115,958 | −105 | −0.1% |
-| `burn` | 139,969 | 139,710 | −259 | −0.2% |
-| `sync` | 52,159 | 52,063 | −96 | −0.2% |
-| `skim` | 75,784 | 75,790 | +6 | +0.0% |
-| `transfer` | 56,397 | 56,340 | −57 | −0.1% |
-| `getReserves` | 5,805 | 5,731 | −74 | −1.3% |
-| `token0` / `token1` | 3,353 | 3,278 | −75 | −2.2% |
-| `factory` | 3,376 | 3,278 | −98 | −2.9% |
-| Deploy a pair | 1,855,063 | 1,612,899 | −242,164 | −13.1% |
-| Runtime bytecode (bytes) | 8,247 | 7,243 | −1,004 | −12.2% |
-
-The same changes fixed several correctness issues (unmasked `to` addresses, tokens that return `false`, wrong `Swap` and `Burn` event data, event order in `mint`), and those checks cost a few gas each. That's why most rows move by less than 300 gas and `skim` is 6 gas more expensive.
-
-### Factory, dispatcher and build
-
-| What | Before | Now |
-|---|---:|---:|
-| `factory.createPair` (same pair code, CREATE3 → CREATE2 + `parameters()`) | 1,621,953 gas | 1,585,547 gas |
-| Dispatcher, average over the 29 selectors (`test/Dispatch.gas.t.sol`) | binary search | ~40 gas less, +44 bytes |
-| `./build.sh` with no source changes | ~21 s (everything recompiled) | 0.8 s |
+| What | Cost |
+|---|---:|
+| `factory.createPair` (`test/Factory.gas.t.sol`) | 1,585,547 gas |
+| `./build.sh` with no source changes | 0.8 s |
+| `FORCE=1 ./build.sh` (full rebuild) | ~7 s |
 
 ## Optimizations
 
 **Execution**
 
 - **Jumptable dispatcher.** `swap` is checked first; every other selector goes through a 64-entry packed jumptable indexed by a perfect hash, `((sig * 215) >> 17) & 63`, and the target re-checks the full selector. `build.sh` fails if a new function collides or has no entry.
-- **TWAP update skipped within a block.** The price accumulators are only updated when `timeElapsed != 0`. Before, every swap after the first one in a block still paid 2 cold `SLOAD`s and 2 no-op `SSTORE`s (−4,605 gas on those swaps).
+- **TWAP update skipped within a block.** The price accumulators are only updated when `timeElapsed != 0`, so swaps after the first one in a block skip 2 cold `SLOAD`s and 2 `SSTORE`s that would not change anything.
 - **Immutables in the code.** `factory`, `token0` and `token1` are appended to the runtime by the constructor and read with `CODECOPY` instead of `SLOAD`. `swap` reads `token0` and `token1` once and passes them along.
-- **Transient reentrancy lock** at transient slot `0` (`PUSH0` instead of a `PUSH21`).
-- **Cheaper UQ112x112 math.** `shl(112, r)` instead of `mul` plus masks (reserves are already below 2^112), and one overflow check on `or(balance0, balance1)` instead of two.
+- **Transient reentrancy lock** at transient slot `0`, which compiles to `PUSH0`.
+- **Cheaper UQ112x112 math.** `shl(112, r)` with no masks (reserves are already below 2^112), and a single overflow check on `or(balance0, balance1)`.
 - **Branchless `amountIn`**: `mul(gt(balance, x), sub(balance, x))`.
 - **`burn` reuses values on the stack**: it zeroes the pair's own LP balance and updates `totalSupply` without reading them again, and `kLast` is computed without `SafeMul` because both balances were already checked to fit in `uint112`.
 - **No protocol-fee mint when the fee rounds to 0** (no `Transfer` event, no `SSTORE`s), as in UniswapV2.
 
 **Deployment**
 
-- **CREATE2 with a constant initcode.** The pair constructor takes no arguments: it reads `token0`/`token1` from `factory.parameters()`, which the factory keeps in transient storage during `createPair`. This is cheaper than CREATE3 and makes pair addresses compatible with `UniswapV2Library.pairFor`.
-- **1,004 fewer runtime bytes** than the previous version. At 200 gas per deployed byte, that is most of the deploy saving.
+- **CREATE2 with a constant initcode.** The pair constructor takes no arguments: it reads `token0`/`token1` from `factory.parameters()`, which the factory keeps in transient storage during `createPair`. Pair addresses are therefore compatible with `UniswapV2Library.pairFor`.
+- **Small runtime** (7,243 bytes). Deployed code costs 200 gas per byte, which is most of what `createPair` pays.
 
 **Tooling**
 
-- `build.sh` replaces six scripts. It only re-runs BALLS for sources whose content, flags or BALLS version changed (stamps in `.build-cache/`), and keeps `pair.bytecode` and `src/Factory.sol` in sync.
+- `build.sh` only re-runs BALLS for sources whose content, flags or BALLS version changed (stamps in `.build-cache/`), and keeps `pair.bytecode` and `src/Factory.sol` in sync.
 - The CI workflow installs Huff Neo and runs the tests on push and pull request.
 
 ## Getting started
@@ -161,7 +138,7 @@ You need [Foundry](https://book.getfoundry.sh/getting-started/installation) to b
 
 [BALLS](https://github.com/eugenioclrc/balls) and Huff Neo are only needed if you want to modify the pair code and recompile it. Huff Neo (`hnc`) is also used by the tests through `ffi`.
 
-1. Install BALLS (maintained fork, v0.0.2+):
+1. Install BALLS (maintained fork, v0.0.3+):
    ```bash
    cargo install --locked --git https://github.com/eugenioclrc/balls
    ```
