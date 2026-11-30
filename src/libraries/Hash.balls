@@ -1,12 +1,12 @@
 
 
 /// @notice Given two keys), hash them together, generating a slot.
-fn GET_SLOT_FROM_KEYS<z0>(key1, key2) -> (hashed) {
+fn GET_SLOT_FROM_KEYS(key1, key2) -> (hashed) {
     // Load the data into memory.
     mstore(0x20, key1)
-    mstore(z0, key2)
+    mstore(0x00, key2)
 
     // Hash the data, generating a slot.
-    hashed = sha3(z0, 0x40)
+    hashed = sha3(0x00, 0x40)
 }
 

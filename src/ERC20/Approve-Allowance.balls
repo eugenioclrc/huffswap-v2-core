@@ -1,47 +1,47 @@
-extern GET_SLOT_FROM_KEYS(z0) stack(2, 1) reads(CONTROL_FLOW) writes(MEMORY)
-extern SAFE_SUB_ERR(z0, err) stack(2, 1) reads(CONTROL_FLOW) writes(MEMORY,STORAGE)
-extern _SKIP_IF_INFINITY_ALLOWANCE(z0) stack(3, 0)
+extern GET_SLOT_FROM_KEYS() stack(2, 1) reads(CONTROL_FLOW) writes(MEMORY)
+extern SAFE_SUB_ERR(err) stack(2, 1) reads(CONTROL_FLOW) writes(MEMORY,STORAGE)
+extern _SKIP_IF_INFINITY_ALLOWANCE() stack(3, 0)
 // fn TERNARY(true_value, condition, false_value) -> (result) {
 
 const _APPROVAL_EVENT_SIGNATURE
 
-fn APPROVE<z0>() -> () {
+fn APPROVE() -> () {
     spender = calldataload(0x04)
     amount = calldataload(0x24)
 
-    allowanceSlot = GET_SLOT_FROM_KEYS<z0>(caller(), spender)
+    allowanceSlot = GET_SLOT_FROM_KEYS(caller(), spender)
     sstore(allowanceSlot, amount)
 
-    mstore(z0, amount)
-    log3(z0, 0x20, _APPROVAL_EVENT_SIGNATURE, caller(), spender)
+    mstore(0x00, amount)
+    log3(0x00, 0x20, _APPROVAL_EVENT_SIGNATURE, caller(), spender)
 
-    mstore(z0, 0x01)
-    return(z0, 0x20)
+    mstore(0x00, 0x01)
+    return(0x00, 0x20)
 }
 
 // allowance(address owner, address spender) view returns (uint256)
-fn ALLOWANCE<z0>() -> () {
+fn ALLOWANCE() -> () {
     owner = calldataload(0x04)
     spender = calldataload(0x24)
 
-    allowanceSlot = GET_SLOT_FROM_KEYS<z0>(owner, spender)
+    allowanceSlot = GET_SLOT_FROM_KEYS(owner, spender)
     allowanceAmount = sload(allowanceSlot)
-    mstore(z0, allowanceAmount)
-    return(z0, 0x20)
+    mstore(0x00, allowanceAmount)
+    return(0x00, 0x20)
 }
 
-fn _USE_ALLOWANCE<z0>(owner, spender, amount) -> () {
-    allowanceSlot = GET_SLOT_FROM_KEYS<z0>(owner, spender)
+fn _USE_ALLOWANCE(owner, spender, amount) -> () {
+    allowanceSlot = GET_SLOT_FROM_KEYS(owner, spender)
     allowanceAmount = sload(allowanceSlot)
 
-    _SKIP_IF_INFINITY_ALLOWANCE<z0>(allowanceSlot, allowanceAmount, amount)
+    _SKIP_IF_INFINITY_ALLOWANCE(allowanceSlot, allowanceAmount, amount)
 }
 
 /*
 this has been rewritten in huff
-fn _SKIP_IF_INFINITY_ALLOWANCE<z0>(allowanceSlot, allowanceAmount, amount) -> (allowanceSlot, allowanceAmount, amount) {
+fn _SKIP_IF_INFINITY_ALLOWANCE(allowanceSlot, allowanceAmount, amount) -> (allowanceSlot, allowanceAmount, amount) {
     // `InsufficientAllowance()
-    newAllowanceAmount = SAFE_SUB_ERR<z0, 0x13be252b>(allowanceAmount, amount)
+    newAllowanceAmount = SAFE_SUB_ERR<0x13be252b>(allowanceAmount, amount)
     sstore(allowanceSlot, newAllowanceAmount)
 }
 */

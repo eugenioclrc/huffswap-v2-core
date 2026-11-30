@@ -13,16 +13,12 @@ cat src/ERC20/Transfers.huff         >> src/ERC20/main.huff
 echo "\n"                            >> src/ERC20/main.huff
 cat src/ERC20/Mint-Burn.huff         >> src/ERC20/main.huff
 
-sed -i "" "s/\[_APPROVAL_EVENT_SIGNATURE\]/__EVENT_HASH(Approval)/g" src/ERC20/main.huff
-sed -i "" "s/\[_TRANSFER_EVENT_SIGNATURE\]/__EVENT_HASH(Transfer)/g" src/ERC20/main.huff
-sed -i "" "s/\/\/ balls-insert-start/ /g" src/ERC20/main.huff
-sed -i "" "s/\/\/ balls-insert-end/ /g" src/ERC20/main.huff
 
-sed -i "s/\[_APPROVAL_EVENT_SIGNATURE\]/__EVENT_HASH(Approval)/g" src/ERC20/main.huff
-sed -i "s/\[_TRANSFER_EVENT_SIGNATURE\]/__EVENT_HASH(Transfer)/g" src/ERC20/main.huff
-sed -i "s/\/\/ balls-insert-start/ /g" src/ERC20/main.huff
-sed -i "s/\/\/ balls-insert-end/ /g" src/ERC20/main.huff
+perl -pi -e "s/\[_APPROVAL_EVENT_SIGNATURE\]/__EVENT_HASH(Approval)/g" src/ERC20/main.huff
+perl -pi -e "s/\[_TRANSFER_EVENT_SIGNATURE\]/__EVENT_HASH(Transfer)/g" src/ERC20/main.huff
+perl -pi -e "s/\/\/ balls-insert-start/ /g" src/ERC20/main.huff
+perl -pi -e "s/\/\/ balls-insert-end/ /g" src/ERC20/main.huff
 
 
 # sanity check
-huffc src/mocks/TokenMock.huff
+hnc -e cancun -b src/mocks/TokenMock.huff

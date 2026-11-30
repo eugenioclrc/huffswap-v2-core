@@ -3,13 +3,12 @@ pragma solidity ^0.8.13;
 import {Vm} from "forge-std/Vm.sol";
 
 function compile(Vm vm, string memory _file) returns (bytes memory) {
-    string[] memory cmd = new string[](6);
-    cmd[0] = "huffc";
+    string[] memory cmd = new string[](5);
+    cmd[0] = "hnc";
     cmd[1] = "-e";
-    cmd[2] = "paris";
+    cmd[2] = "cancun";
     cmd[3] = "--bytecode";
     cmd[4] = _file;
-    cmd[5] = "--optimize";
 
     return vm.ffi(cmd);
 }

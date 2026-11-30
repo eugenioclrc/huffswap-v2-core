@@ -1,5 +1,5 @@
 // balls-insert-start
-#define macro GET_RESERVES(z0) = takes(0) returns(3) {
+#define macro GET_RESERVES() = takes(0) returns(3) {
     // takes:                      []
     [PACKED_RESERVE_SLOT]       // [PACKED_RESERVE_SLOT]
     sload                       // [packedReserveSlot]
@@ -11,52 +11,52 @@
     swap2                       // [blockTimestampLast, reserve1, packedReserveSlot]
     _GET_RESERVE0()             // [blockTimestampLast, reserve1, reserve0]
     0x60                        // [blockTimestampLast, reserve1, reserve0, 0x60]
-    dup4                        // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast]
-    dup3                        // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast, reserve0]
-    <z0>                        // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast, reserve0, z0]
-    mstore                      // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast]
-    dup4                        // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast, reserve1]
-    0x20                        // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast, reserve1, 0x20]
-    mstore                      // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast]
-    0x40                        // [blockTimestampLast, reserve1, reserve0, 0x60, blockTimestampLast, 0x40]
-    mstore                      // [blockTimestampLast, reserve1, reserve0, 0x60]
-    <z0>                        // [blockTimestampLast, reserve1, reserve0, 0x60, z0]
+    0x0                         // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0]
+    dup5                        // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast]
+    0x40                        // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40]
+    dup6                        // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40, reserve1]
+    0x20                        // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40, reserve1, 0x20]
+    dup7                        // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40, reserve1, 0x20, reserve0]
+    0x0                         // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40, reserve1, 0x20, reserve0, 0x0]
+    mstore                      // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40, reserve1, 0x20]
+    mstore                      // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0, blockTimestampLast, 0x40]
+    mstore                      // [blockTimestampLast, reserve1, reserve0, 0x60, 0x0]
     return                      // [blockTimestampLast, reserve1, reserve0]
     // returns:                    [blockTimestampLast, reserve1, reserve0]
 }
 
-#define macro K_LAST(z0) = takes(0) returns(0) {
+#define macro K_LAST() = takes(0) returns(0) {
     // takes:                      []
     0x20                        // [0x20]
-    [KLAST_SLOT]                // [0x20, KLAST_SLOT]
-    sload                       // [0x20, kLast]
-    <z0>                        // [0x20, kLast, z0]
-    mstore                      // [0x20]
-    <z0>                        // [0x20, z0]
+    0x0                         // [0x20, 0x0]
+    [KLAST_SLOT]                // [0x20, 0x0, KLAST_SLOT]
+    sload                       // [0x20, 0x0, kLast]
+    0x0                         // [0x20, 0x0, kLast, 0x0]
+    mstore                      // [0x20, 0x0]
     return                      // []
     // returns:                    []
 }
 
-#define macro PRICE0_CUMULATIVE_LAST(z0) = takes(0) returns(0) {
+#define macro PRICE0_CUMULATIVE_LAST() = takes(0) returns(0) {
     // takes:                      []
     0x20                        // [0x20]
-    [P0CUMULATIVE_SLOT]         // [0x20, P0CUMULATIVE_SLOT]
-    sload                       // [0x20, price0CumulativeLast]
-    <z0>                        // [0x20, price0CumulativeLast, z0]
-    mstore                      // [0x20]
-    <z0>                        // [0x20, z0]
+    0x0                         // [0x20, 0x0]
+    [P0CUMULATIVE_SLOT]         // [0x20, 0x0, P0CUMULATIVE_SLOT]
+    sload                       // [0x20, 0x0, price0CumulativeLast]
+    0x0                         // [0x20, 0x0, price0CumulativeLast, 0x0]
+    mstore                      // [0x20, 0x0]
     return                      // []
     // returns:                    []
 }
 
-#define macro PRICE1_CUMULATIVE_LAST(z0) = takes(0) returns(0) {
+#define macro PRICE1_CUMULATIVE_LAST() = takes(0) returns(0) {
     // takes:                      []
     0x20                        // [0x20]
-    [P1CUMULATIVE_SLOT]         // [0x20, P1CUMULATIVE_SLOT]
-    sload                       // [0x20, price1CumulativeLast]
-    <z0>                        // [0x20, price1CumulativeLast, z0]
-    mstore                      // [0x20]
-    <z0>                        // [0x20, z0]
+    0x0                         // [0x20, 0x0]
+    [P1CUMULATIVE_SLOT]         // [0x20, 0x0, P1CUMULATIVE_SLOT]
+    sload                       // [0x20, 0x0, price1CumulativeLast]
+    0x0                         // [0x20, 0x0, price1CumulativeLast, 0x0]
+    mstore                      // [0x20, 0x0]
     return                      // []
     // returns:                    []
 }

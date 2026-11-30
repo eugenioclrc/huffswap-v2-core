@@ -29,7 +29,7 @@
       0x04 calldataload           // [to, amount1Out, amount0Out]
       
       // takes:                      [to, amount1Out, amount0Out]
-      _SWAP_CHECK_INPUTS(0x00)
+      _SWAP_CHECK_INPUTS()
       
       stop
 

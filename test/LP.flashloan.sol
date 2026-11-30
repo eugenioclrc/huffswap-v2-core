@@ -33,6 +33,32 @@ contract FlashLoanReceiver {
     }
 }
 
+contract ReentrantReceiver {
+    address immutable pair;
+    address immutable repayToken;
+    bytes public reentryError;
+
+    constructor(address _pair, address _repayToken) {
+        pair = _pair;
+        repayToken = _repayToken;
+    }
+
+    function uniswapV2Call(address, uint256, uint256, bytes calldata) external {
+        (bool ok, bytes memory err) = pair.call(abi.encodeWithSignature("sync()"));
+        require(!ok, "reentrancy not blocked");
+        reentryError = err;
+        IERC20(repayToken).transfer(pair, 1 ether); // repay
+    }
+}
+
+/// Calls the pair twice inside one external call, so both run in the same transaction context.
+contract DoubleCaller {
+    function syncTwice(ILPToken pair) external {
+        pair.sync();
+        pair.sync();
+    }
+}
+
 contract FlahsloanTest is Test {
     address constant FACTORY = 0xc00FFEC00ffEc00FfEC00fFeC00fFEc00ffeC00f;
     address constant TOKEN0 = 0xBEeFbeefbEefbeEFbeEfbEEfBEeFbeEfBeEfBeef;
@@ -75,6 +101,20 @@ contract FlahsloanTest is Test {
         MockERC20(TOKEN1).initialize("Token 1", "tkn1", 18);
         vm.label(TOKEN0, "Token0");
         vm.label(TOKEN1, "Token1");
+    }
+
+    function test_reentrancyBlockedAndLockReleased() external {
+        deal(TOKEN0, address(lptoken), 1000 ether);
+        deal(TOKEN1, address(lptoken), 1000 ether);
+        lptoken.mint(makeAddr("LP"));
+
+        ReentrantReceiver receiver = new ReentrantReceiver(address(lptoken), TOKEN0);
+        deal(TOKEN0, address(receiver), 1 ether);
+        lptoken.swap(0.5 ether, 0, address(receiver), "x");
+
+        assertEq(receiver.reentryError(), abi.encodeWithSignature("Reentrancy()"));
+        // transient lock must be reset by UNLOCK, not only at tx end
+        new DoubleCaller().syncTwice(lptoken);
     }
 
     function test_flashloan() external {

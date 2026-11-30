@@ -29,7 +29,7 @@
       0x04 calldataload           // [blockTimestampLast, reserve0, reserve1, balance1, balance0]
 
       
-      _UPDATE(0x00)
+      _UPDATE()
       stop
 
 }

@@ -1,23 +1,23 @@
-extern _MINT_FEE_IF_NOT(z0) stack(4, 0)
+extern _MINT_FEE_IF_NOT() stack(4, 0)
 extern SQRT() stack(1, 1)
 extern MIN() stack(2, 1) reads(CONTROL_FLOW)
-extern MUL_DIV(z0) stack(3, 1) reads(CONTROL_FLOW)
-extern SAFE_MUL(z0) stack(2, 1) writes(CONTROL_FLOW)
-extern SAFE_SUB_ERR(z0, err) stack(2, 1) writes(CONTROL_FLOW)
-extern _MINT(z0) stack(2, 0) writes(STORAGE)
+extern MUL_DIV() stack(3, 1) reads(CONTROL_FLOW)
+extern SAFE_MUL() stack(2, 1) writes(CONTROL_FLOW)
+extern SAFE_SUB_ERR(err) stack(2, 1) writes(CONTROL_FLOW)
+extern _MINT() stack(2, 0) writes(STORAGE)
 extern _GET_RESERVE0() stack(1, 1)
 extern _GET_RESERVE1() stack(1, 1)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
-extern LOCK(z0) stack(0, 0) writes(CONTROL_FLOW, STORAGE)
-extern _MINT_CALCULATE(z0) stack(4, 1) writes(STORAGE)
-extern REQUIRE(z0, err) stack(1, 0) writes(CONTROL_FLOW)
-extern _UPDATE(z0) stack(5, 0) writes(CONTROL_FLOW, STORAGE)
+extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
+extern _MINT_CALCULATE() stack(4, 1) writes(STORAGE)
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
+extern _UPDATE() stack(5, 0) writes(CONTROL_FLOW, STORAGE)
 extern _GET_BLOCK_TIMESTAMP_LAST() stack(1, 1) writes(CONTROL_FLOW)
-extern TOKEN0(z0) stack(0, 1) reads(CONTROL_FLOW)
-extern TOKEN1(z0) stack(0, 1) reads(CONTROL_FLOW)
-extern FACTORY(z0) stack(0, 1) reads(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN0(z0) stack(0, 1) writes(CONTROL_FLOW)
-extern SELF_BALANCE_TOKEN1(z0) stack(0, 1) writes(CONTROL_FLOW)
+extern TOKEN0() stack(0, 1) reads(CONTROL_FLOW)
+extern TOKEN1() stack(0, 1) reads(CONTROL_FLOW)
+extern FACTORY() stack(0, 1) reads(CONTROL_FLOW)
+extern SELF_BALANCE_TOKEN0() stack(0, 1) writes(CONTROL_FLOW)
+extern SELF_BALANCE_TOKEN1() stack(0, 1) writes(CONTROL_FLOW)
 
 const _MINT_EVENT_SIGNATURE
 
@@ -26,81 +26,81 @@ const TOTAL_SUPPLY_SLOT
 const PACKED_RESERVE_SLOT
 const MINIMUM_LIQUIDITY
 
-fn MINT<z0>() -> () {
-  LOCK<z0>()
+fn MINT() -> () {
+  LOCK()
   packedReserveSlot = sload(PACKED_RESERVE_SLOT)
   
   reserve0 = _GET_RESERVE0(packedReserveSlot)
   reserve1 = _GET_RESERVE1(packedReserveSlot)
   blockTimestampLast = _GET_BLOCK_TIMESTAMP_LAST(packedReserveSlot)
   
-  balance0 = SELF_BALANCE_TOKEN0<z0>()
-  balance1 = SELF_BALANCE_TOKEN1<z0>()
+  balance0 = SELF_BALANCE_TOKEN0()
+  balance1 = SELF_BALANCE_TOKEN1()
   
-  _UPDATE<z0>(balance0, balance1, reserve0, reserve1, blockTimestampLast)
+  _UPDATE(balance0, balance1, reserve0, reserve1, blockTimestampLast)
 
   // ReservesOutOfSync() = 0x2a2ab278
-  amount0 = SAFE_SUB_ERR<z0, 0x2a2ab278>(balance0, reserve0)
-  amount1 = SAFE_SUB_ERR<z0, 0x2a2ab278>(balance1, reserve1)
+  amount0 = SAFE_SUB_ERR<0x2a2ab278>(balance0, reserve0)
+  amount1 = SAFE_SUB_ERR<0x2a2ab278>(balance1, reserve1)
 
-  _EMIT_MINT<z0>(amount0, amount1)
+  _EMIT_MINT(amount0, amount1)
 
-  _MINT_FEE<z0>(reserve0, reserve1)
-  sstore(KLAST_SLOT, SAFE_MUL<z0>(balance0, balance1))
+  _MINT_FEE(reserve0, reserve1)
+  sstore(KLAST_SLOT, SAFE_MUL(balance0, balance1))
 
   to = calldataload(0x04)
-  liquidityToMint = _MINT_CALCULATE<z0>(amount0, amount1, reserve0, reserve1)
-  _MINT<z0>(to, liquidityToMint)
-  mstore(z0, liquidityToMint)
+  liquidityToMint = _MINT_CALCULATE(amount0, amount1, reserve0, reserve1)
+  _MINT(to, liquidityToMint)
+  mstore(0x00, liquidityToMint)
   UNLOCK()
-  return(z0, 0x20)
+  return(0x00, 0x20)
 }
 
-fn _EMIT_MINT<z0>(amount0, amount1) -> () {
-  mstore(z0, amount0)
+fn _EMIT_MINT(amount0, amount1) -> () {
+  mstore(0x00, amount0)
   mstore(0x20, amount1)
-  log2(z0, 0x40, _MINT_EVENT_SIGNATURE, caller())
+  log2(0x00, 0x40, _MINT_EVENT_SIGNATURE, caller())
 }
 
-fn _MINT_FEE<z0>(reserve0, reserve1) -> () writes(CONTROL_FLOW,STORAGE) {
+fn _MINT_FEE(reserve0, reserve1) -> () writes(CONTROL_FLOW,STORAGE) {
   klast = sload(KLAST_SLOT)
-  _MINT_FEE_IF_NOT<z0>(iszero(klast), klast, reserve0, reserve1)
+  _MINT_FEE_IF_NOT(iszero(klast), klast, reserve0, reserve1)
 }
 
 /*
 // will use next function as template
-fn _auxTEMPLATE__MINT_FEE_IF_NOT<z0>(klast, reserve0, reserve1) -> (klast, reserve0, reserve1) {
+fn _auxTEMPLATE__MINT_FEE_IF_NOT(klast, reserve0, reserve1) -> (klast, reserve0, reserve1) {
   rootK = SQRT(mul(reserve0, reserve1))
   rootKLast = SQRT(klast)
   isGt = gt(rootK, rootKLast)
   // replace this REQUIRE with jumpi
   REQUIRE<0x00, 0xff>(isGt)
-  liquidity = _MINT_FEE_CALCULATE<z0>(rootKLast, rootK)
-  _MINT(FACTORY(<z0>), liquidity)
+  liquidity = _MINT_FEE_CALCULATE(rootKLast, rootK)
+  _MINT(FACTORY(), liquidity)
 }
 */
 
-fn _MINT_FEE_CALCULATE<z0>(rootKLast, rootK) -> (liquidity) reads(CONTROL_FLOW, STORAGE) {
+fn _MINT_FEE_CALCULATE(rootKLast, rootK) -> (liquidity) reads(CONTROL_FLOW, STORAGE) {
   totalSupply = sload(TOTAL_SUPPLY_SLOT)
-  liquidity = MUL_DIV<z0>(totalSupply, sub(rootK, rootKLast), add(mul(rootK, 5), rootKLast))
+  liquidity = MUL_DIV(totalSupply, sub(rootK, rootKLast), add(mul(rootK, 5), rootKLast))
 }
 
-fn _CALC_LIQUIDITY_HAS_SUPPLY<z0>(totalSupply, amount1, amount0, reserve1, reserve0) -> (liquidityToMint) reads(CONTROL_FLOW) {
+fn _CALC_LIQUIDITY_HAS_SUPPLY(totalSupply, amount1, amount0, reserve1, reserve0) -> (liquidityToMint) reads(CONTROL_FLOW) {
   liquidityToMint = MIN(
-    MUL_DIV<z0>(amount0, totalSupply, reserve0), 
-    MUL_DIV<z0>(amount1, totalSupply, reserve1)
+    MUL_DIV(amount0, totalSupply, reserve0), 
+    MUL_DIV(amount1, totalSupply, reserve1)
   )
 
   // InsufficientLiquidity() = 0xbb55fd27
-  REQUIRE<z0, 0xbb55fd27>(liquidityToMint)
+  REQUIRE<0xbb55fd27>(liquidityToMint)
 }
 
-fn _CALC_LIQUIDITY_FIRST_DEPOSIT<z0>(totalSupply, amount1, amount0, reserve1, reserve0) -> (liquidityToMint) reads(CONTROL_FLOW) {
-  liquidityToMint = SQRT(SAFE_MUL<z0>(amount0, amount1))
+fn _CALC_LIQUIDITY_FIRST_DEPOSIT(totalSupply, amount1, amount0, reserve1, reserve0) -> (liquidityToMint) reads(CONTROL_FLOW) {
+  liquidityToMint = SQRT(SAFE_MUL(amount0, amount1))
   // InsufficientLiquidity() = 0xbb55fd27
-  REQUIRE<z0, 0xbb55fd27>(gt(liquidityToMint, MINIMUM_LIQUIDITY))
+  REQUIRE<0xbb55fd27>(gt(liquidityToMint, MINIMUM_LIQUIDITY))
   // safe sub because of previous `check`
   liquidityToMint = sub(liquidityToMint, MINIMUM_LIQUIDITY)
   
-  _MINT<z0>(z0, MINIMUM_LIQUIDITY)
+  _MINT(0x00, MINIMUM_LIQUIDITY)
 }

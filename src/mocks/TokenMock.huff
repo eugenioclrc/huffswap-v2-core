@@ -44,25 +44,25 @@
 
 
     nameJump:
-      NAME(0x00)
+      NAME()
 
     symbolJump:
-      SYMBOL(0x00)
+      SYMBOL()
     
     decimalsJump:
-      DECIMALS(0x00)      
+      DECIMALS()      
 
     approveJump:
-      APPROVE(0x00)
+      APPROVE()
 
     allowanceJump:
-      ALLOWANCE(0x00)
+      ALLOWANCE()
 
     totalSupplyJump:
-      TOTAL_SUPPLY(0x00)
+      TOTAL_SUPPLY()
 
     balanceOfJump:
-      BALANCE_OF(0x00)
+      BALANCE_OF()
 
     mintJump:
       0x24 calldataload           // [amount]
@@ -70,7 +70,7 @@
       [ADDRESS_MASK] and
 
       // takes:                      [amount, to]
-      _MINT(0x00)
+      _MINT()
       stop
 
     burnJump:
@@ -80,13 +80,13 @@
       
 
       // takes:                      [amount, to]
-      _BURN(0x00)
+      _BURN()
       stop
 
     transferJump:
-      TRANSFER(0x00)
+      TRANSFER()
 
     transferFromJump:
-      TRANSFER_FROM(0x00)
+      TRANSFER_FROM()
 }
 

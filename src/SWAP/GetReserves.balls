@@ -18,39 +18,39 @@ fn _GET_BLOCK_TIMESTAMP_LAST(packedReserveSlot) -> (blockTimestampLast) {
   blockTimestampLast = shr(BLOCK_TIMESTAMP_LAST_OFFSET, packedReserveSlot)
 }
 
-fn GET_RESERVES<z0>() -> (reserve0, reserve1, blockTimestampLast) {
+fn GET_RESERVES() -> (reserve0, reserve1, blockTimestampLast) {
   packedReserveSlot = sload(PACKED_RESERVE_SLOT)
   reserve0 = _GET_RESERVE0(packedReserveSlot)
   reserve1 = _GET_RESERVE1(packedReserveSlot)
   blockTimestampLast = _GET_BLOCK_TIMESTAMP_LAST(packedReserveSlot)
 
-  mstore(z0, reserve0)
+  mstore(0x00, reserve0)
   mstore(0x20, reserve1)
   mstore(0x40, blockTimestampLast)
 
-  return(z0, 0x60)
+  return(0x00, 0x60)
 }
 
-fn PRICE0_CUMULATIVE_LAST<z0>() -> () {
+fn PRICE0_CUMULATIVE_LAST() -> () {
   price0CumulativeLast = sload(P0CUMULATIVE_SLOT)
 
-  mstore(z0, price0CumulativeLast)
+  mstore(0x00, price0CumulativeLast)
 
-  return(z0, 0x20)
+  return(0x00, 0x20)
 }
 
-fn PRICE1_CUMULATIVE_LAST<z0>() -> () {
+fn PRICE1_CUMULATIVE_LAST() -> () {
   price1CumulativeLast = sload(P1CUMULATIVE_SLOT)
 
-  mstore(z0, price1CumulativeLast)
+  mstore(0x00, price1CumulativeLast)
 
-  return(z0, 0x20)
+  return(0x00, 0x20)
 }
 
-fn K_LAST<z0>() -> () {
+fn K_LAST() -> () {
   kLast = sload(KLAST_SLOT)
 
-  mstore(z0, kLast)
+  mstore(0x00, kLast)
 
-  return(z0, 0x20)
+  return(0x00, 0x20)
 }

@@ -17,8 +17,15 @@ This project builds upon the [UniswapV2-core](https://github.com/Uniswap/v2-core
 
 These steps are optional if you want to modify the Pair code and recompile everything.
 
-1. Install [BALLs](https://github.com/Philogy/balls/tree/main)
-2. Install [Huff](https://github.com/huff-language/huff-rs?tab=readme-ov-file#installation)
+1. Install [BALLS](https://github.com/eugenioclrc/balls) (maintained fork, v0.0.2+):
+   ```bash
+   cargo install --locked --git https://github.com/eugenioclrc/balls
+   ```
+2. Install [Huff Neo](https://github.com/cakevm/huff-neo) (`hnc`), which is also used by the tests via `ffi`. Contracts target the `cancun` EVM (PUSH0 is used for zero values):
+   ```bash
+   curl -L https://raw.githubusercontent.com/cakevm/huff-neo/main/hnc-up/install | bash
+   hnc-up
+   ```
 
 ### Recompilation
 
@@ -27,12 +34,13 @@ To recompile the contracts, run the following commands:
 ```bash
 sh build-erc20.sh
 sh build-erc1363.sh
+sh build-165.sh
 sh build-libs.sh
 sh build-lp.sh
 sh create-bytecode-pair.sh
 ```
 
-If you are on a liunx env you might want to limit the max amount of RAM to avoid deadlocks, example;
+If you are on a Linux env you might want to limit the max amount of RAM to avoid deadlocks, example;
 ```
 systemd-run --scope -p MemoryLimit=14000M ./build-lp.sh
 ```

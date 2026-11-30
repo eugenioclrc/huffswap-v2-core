@@ -45,10 +45,10 @@
 }
 
 // Function Dispatching
-#define macro DISPATCHER(z0) = takes (1) returns (1) {
+#define macro DISPATCHER() = takes (1) returns (1) {
     // Identify which function is being called.
     // [func sig]
-    <z0> calldataload 0xE0 shr
+    0x00 calldataload 0xE0 shr
 
     // this is the most used function
     dup1 __FUNC_SIG(swap) eq swapJump jumpi
@@ -185,119 +185,119 @@
     not_found:
 
       // Revert if no match is found.
-      __FUNC_SIG("SelectorNotFound()") <z0> mstore
+      __FUNC_SIG("SelectorNotFound()") 0x00 mstore
       0x04 0x1c revert
     
     swapJump:
-      SWAP(<z0>)
+      SWAP()
       
     // function supportsInterface(bytes4) view returns (bool) 
     supportsInterfaceJump:
-      SUPPORTS_INTERFACE_LP(<z0>)
+      SUPPORTS_INTERFACE_LP()
     
     token0Jump:
-      TOKEN0(<z0>)
-      <z0> mstore
-      0x20 <z0> return
+      TOKEN0()
+      0x00 mstore
+      0x20 0x00 return
 
     token1Jump:
-      TOKEN1(<z0>)
-      <z0> mstore
-      0x20 <z0> return
+      TOKEN1()
+      0x00 mstore
+      0x20 0x00 return
 
 
     factoryJump:
-      FACTORY(<z0>)
-      <z0> mstore
-      0x20 <z0> return
+      FACTORY()
+      0x00 mstore
+      0x20 0x00 return
       
     // function name() view returns (string) 
     nameJump:
-      NAME(<z0>)
+      NAME()
 
     // function getReserves() view returns (uint112, uint112, uint32) 
     getReservesJump:
-      GET_RESERVES(<z0>)
+      GET_RESERVES()
 
     // function approve(address,uint256) returns (bool) 
     approveJump:
-      APPROVE(<z0>)
+      APPROVE()
 
     // function transferAndCall(address,uint256) returns (bool) 
     // function transferAndCall(address,uint256, bytes) returns (bool) 
     transferAndCallJump:
-      TRANSFER_AND_CALL(<z0>)
+      TRANSFER_AND_CALL()
 
     // function totalSupply() view returns (uint256) 
     totalSupplyJump:
-      TOTAL_SUPPLY(<z0>)
+      TOTAL_SUPPLY()
 
     // function transferFrom(address,address,uint256) returns (bool) 
     transferFromJump:
-      TRANSFER_FROM(<z0>)
+      TRANSFER_FROM()
 
     // function decimals() view returns (uint8) 
     decimalsJump:
-      DECIMALS(<z0>)
+      DECIMALS()
 
     // function approveAndCall(address,uint256) returns (bool) 
     // function approveAndCall(address,uint256,bytes) returns (bool) 
     approveAndCallJump:
-      APPROVE_AND_CALL(<z0>)
+      APPROVE_AND_CALL()
 
 
     // function price0CumulativeLast() view returns (uint256) 
     price0CumulativeLastJump:
-      PRICE0_CUMULATIVE_LAST(<z0>)
+      PRICE0_CUMULATIVE_LAST()
 
     // function price1CumulativeLast() view returns (uint256) 
     price1CumulativeLastJump:
-      PRICE1_CUMULATIVE_LAST(<z0>)
+      PRICE1_CUMULATIVE_LAST()
 
     // function mint(address) returns (uint256) 
     mintJump:
-      MINT(<z0>)
+      MINT()
 
     // function balanceOf(address) view returns (uint256) 
     balanceOfJump:
-      BALANCE_OF(<z0>)
+      BALANCE_OF()
 
     // function kLast() view returns (uint256) 
     kLastJump:
-      K_LAST(<z0>)
+      K_LAST()
 
     // function burn(address) returns (uint256, uint256) 
     burnJump:
-      BURN(<z0>)
+      BURN()
 
     // function symbol() view returns (string) 
     symbolJump:
-      SYMBOL(<z0>)
+      SYMBOL()
 
     // function transfer(address,uint256) returns (bool) 
     transferJump:
-      TRANSFER(<z0>)
+      TRANSFER()
 
     // function skim(address) 
     skimJump:
-      SKIM(<z0>)
+      SKIM()
 
     // function transferFromAndCall(address,address,uint256) returns (bool) 
     // function transferFromAndCall(address,address,uint256,bytes) returns (bool) 
     transferFromAndCallJump:
-      TRANSFER_FROM_AND_CALL(<z0>)
+      TRANSFER_FROM_AND_CALL()
     
     // function allowance(address,address) view returns (uint256) 
     allowanceJump:
-      ALLOWANCE(<z0>)
+      ALLOWANCE()
     
     // function sync() 
     syncJump:
-      SYNC(<z0>)
+      SYNC()
 
     minLiquidityJump:
-      [MINIMUM_LIQUIDITY] <z0> mstore
-      0x20 <z0> return
+      [MINIMUM_LIQUIDITY] 0x00 mstore
+      0x20 0x00 return
 }
 
 
@@ -305,7 +305,7 @@
   callvalue nonPayableJUMP jumpi
   
   // call disptacher
-  DISPATCHER(callvalue)
+  DISPATCHER()
   
   nonPayableJUMP:
     __FUNC_SIG("NonPayable()") 0x00 mstore

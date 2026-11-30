@@ -19,7 +19,7 @@
       0x44 calldataload       // [amount]
       0x24 calldataload       // [amount, to]
       0x04 calldataload       // [amount, to, token]
-      ERC20_TRANSFER(0x00)
+      ERC20_TRANSFER()
       stop
 
 }

@@ -19,34 +19,33 @@
     // returns:                    [ret]
 }
 
-#define macro MUL_DIV(z0) = takes(3) returns(1) {
+#define macro MUL_DIV() = takes(3) returns(1) {
     // takes:                      [d, y, x]
-    dup1                        // [d, y, x, x]
-    iszero                      // [d, y, x, iszero(x)]
-    dup3                        // [d, y, x, iszero(x), y]
-    dup3                        // [d, y, x, iszero(x), y, x]
-    mul                         // [d, y, x, iszero(x), z]
-    swap3                       // [d, z, x, iszero(x), y]
-    dup5                        // [d, z, x, iszero(x), y, d]
-    swap3                       // [d, z, d, iszero(x), y, x]
-    dup5                        // [d, z, d, iszero(x), y, x, z]
-    div                         // [d, z, d, iszero(x), y, div(z, x)]
-    eq                          // [d, z, d, iszero(x), eq(div(z, x), y)]
-    or                          // [d, z, d, or(eq(div(z, x), y), iszero(x))]
+    dup2                        // [d, y, x, y]
+    dup2                        // [d, y, x, y, x]
+    mul                         // [d, y, x, z]
+    swap2                       // [d, z, x, y]
+    dup2                        // [d, z, x, y, x]
+    iszero                      // [d, z, x, y, iszero(x)]
+    swap2                       // [d, z, iszero(x), y, x]
+    dup4                        // [d, z, iszero(x), y, x, z]
+    div                         // [d, z, iszero(x), y, div(z, x)]
+    eq                          // [d, z, iszero(x), eq(div(z, x), y)]
+    or                          // [d, z, or(eq(div(z, x), y), iszero(x))]
+    dup3                        // [d, z, or(eq(div(z, x), y), iszero(x)), d]
     mul                         // [d, z, not_overflow]
-    REQUIRE(<z0>, 0xad251c27)   // [d, z]
+    REQUIRE(0xad251c27)         // [d, z]
     div                         // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_ADD(z0) = takes(2) returns(1) {
+#define macro SAFE_ADD() = takes(2) returns(1) {
     // takes:                      [num2, num1]
-    SAFE_ADD_ERR(<z0>, 0x35278d12)
-    //                             [result]
+    SAFE_ADD_ERR(0x35278d12)    // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_ADD_ERR(z0, err) = takes(2) returns(1) {
+#define macro SAFE_ADD_ERR(err) = takes(2) returns(1) {
     // takes:                      [num2, num1]
     dup2                        // [num2, num1, num2]
     add                         // [num2, result]
@@ -54,36 +53,34 @@
     dup2                        // [result, num2, result]
     lt                          // [result, lt(result, num2)]
     iszero                      // [result, not_overflow]
-    REQUIRE(<z0>, <err>)        // [result]
+    REQUIRE(<err>)              // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_DIV(z0) = takes(2) returns(1) {
+#define macro SAFE_DIV() = takes(2) returns(1) {
     // takes:                      [num2, num1]
-    SAFE_DIV_ERR(<z0>, 0xb15018f)
-    //                             [result]
+    SAFE_DIV_ERR(0xb15018f)     // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_DIV_ERR(z0, err) = takes(2) returns(1) {
+#define macro SAFE_DIV_ERR(err) = takes(2) returns(1) {
     // takes:                      [num2, num1]
     dup2                        // [num2, num1, num2]
-    REQUIRE(<z0>, <err>)        // [num2, num1]
+    REQUIRE(<err>)              // [num2, num1]
     div                         // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_MUL(z0) = takes(2) returns(1) {
+#define macro SAFE_MUL() = takes(2) returns(1) {
     // takes:                      [num2, num1]
-    SAFE_MUL_ERR(<z0>, 0x35278d12)
-    //                             [result]
+    SAFE_MUL_ERR(0x35278d12)    // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_MUL_ERR(z0, err) = takes(2) returns(1) {
+#define macro SAFE_MUL_ERR(err) = takes(2) returns(1) {
     // takes:                      [num2, num1]
-    dup1                        // [num2, num1, num1]
-    dup3                        // [num2, num1, num1, num2]
+    dup2                        // [num2, num1, num2]
+    dup2                        // [num2, num1, num2, num1]
     mul                         // [num2, num1, result]
     swap2                       // [result, num1, num2]
     dup2                        // [result, num1, num2, num1]
@@ -91,21 +88,20 @@
     div                         // [result, num1, num2, div(result, num1)]
     swap2                       // [result, div(result, num1), num2, num1]
     iszero                      // [result, div(result, num1), num2, iszero(num1)]
-    <z0>                        // [result, div(result, num1), num2, iszero(num1), z0]
-    TERNARY()                   // [result, div(result, num1), TERNARY<>(z0, iszero(num1), num2)]
+    0x0                         // [result, div(result, num1), num2, iszero(num1), 0x0]
+    TERNARY()                   // [result, div(result, num1), TERNARY<>(0x0, iszero(num1), num2)]
     eq                          // [result, not_overflow]
-    REQUIRE(<z0>, <err>)        // [result]
+    REQUIRE(<err>)              // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_SUB(z0) = takes(2) returns(1) {
+#define macro SAFE_SUB() = takes(2) returns(1) {
     // takes:                      [num2, num1]
-    SAFE_SUB_ERR(<z0>, 0x35278d12)
-    //                             [result]
+    SAFE_SUB_ERR(0x35278d12)    // [result]
     // returns:                    [result]
 }
 
-#define macro SAFE_SUB_ERR(z0, err) = takes(2) returns(1) {
+#define macro SAFE_SUB_ERR(err) = takes(2) returns(1) {
     // takes:                      [num2, num1]
     swap1                       // [num1, num2]
     dup2                        // [num1, num2, num1]
@@ -114,54 +110,54 @@
     dup2                        // [result, num1, result]
     gt                          // [result, gt(result, num1)]
     iszero                      // [result, not_overflow]
-    REQUIRE(<z0>, <err>)        // [result]
+    REQUIRE(<err>)              // [result]
     // returns:                    [result]
 }
 
 #define macro SQRT() = takes(1) returns(1) {
     // takes:                      [x]
-    dup1                        // [x, x]
     0xffffffffffffffffffffffffffffffffff
-    //                             [x, x, 0xffffffffffffffffffffffffffffffffff]
-    lt                          // [x, lt(0xffffffffffffffffffffffffffffffffff, x)]
-    0x7                         // [x, lt(0xffffffffffffffffffffffffffffffffff, x), 0x7]
+    //                             [x, 0xffffffffffffffffffffffffffffffffff]
+    dup2                        // [x, 0xffffffffffffffffffffffffffffffffff, x]
+    gt                          // [x, gt(x, 0xffffffffffffffffffffffffffffffffff)]
+    0x7                         // [x, gt(x, 0xffffffffffffffffffffffffffffffffff), 0x7]
     shl                         // [x, r]
-    dup2                        // [x, r, x]
-    dup2                        // [x, r, x, r]
-    shr                         // [x, r, shr(r, x)]
-    0xffffffffffffffffff        // [x, r, shr(r, x), 0xffffffffffffffffff]
-    lt                          // [x, r, lt(0xffffffffffffffffff, shr(r, x))]
-    0x6                         // [x, r, lt(0xffffffffffffffffff, shr(r, x)), 0x6]
-    shl                         // [x, r, shl(0x6, lt(0xffffffffffffffffff, shr(r, x)))]
+    0xffffffffffffffffff        // [x, r, 0xffffffffffffffffff]
+    dup3                        // [x, r, 0xffffffffffffffffff, x]
+    dup3                        // [x, r, 0xffffffffffffffffff, x, r]
+    shr                         // [x, r, 0xffffffffffffffffff, shr(r, x)]
+    gt                          // [x, r, gt(shr(r, x), 0xffffffffffffffffff)]
+    0x6                         // [x, r, gt(shr(r, x), 0xffffffffffffffffff), 0x6]
+    shl                         // [x, r, shl(0x6, gt(shr(r, x), 0xffffffffffffffffff))]
     or                          // [x, r]
-    dup2                        // [x, r, x]
-    dup2                        // [x, r, x, r]
-    shr                         // [x, r, shr(r, x)]
-    0xffffffffff                // [x, r, shr(r, x), 0xffffffffff]
-    lt                          // [x, r, lt(0xffffffffff, shr(r, x))]
-    0x5                         // [x, r, lt(0xffffffffff, shr(r, x)), 0x5]
-    shl                         // [x, r, shl(0x5, lt(0xffffffffff, shr(r, x)))]
+    0xffffffffff                // [x, r, 0xffffffffff]
+    dup3                        // [x, r, 0xffffffffff, x]
+    dup3                        // [x, r, 0xffffffffff, x, r]
+    shr                         // [x, r, 0xffffffffff, shr(r, x)]
+    gt                          // [x, r, gt(shr(r, x), 0xffffffffff)]
+    0x5                         // [x, r, gt(shr(r, x), 0xffffffffff), 0x5]
+    shl                         // [x, r, shl(0x5, gt(shr(r, x), 0xffffffffff))]
     or                          // [x, r]
-    dup2                        // [x, r, x]
-    dup2                        // [x, r, x, r]
-    shr                         // [x, r, shr(r, x)]
-    0xffffff                    // [x, r, shr(r, x), 0xffffff]
-    lt                          // [x, r, lt(0xffffff, shr(r, x))]
-    0x4                         // [x, r, lt(0xffffff, shr(r, x)), 0x4]
-    shl                         // [x, r, shl(0x4, lt(0xffffff, shr(r, x)))]
+    0xffffff                    // [x, r, 0xffffff]
+    dup3                        // [x, r, 0xffffff, x]
+    dup3                        // [x, r, 0xffffff, x, r]
+    shr                         // [x, r, 0xffffff, shr(r, x)]
+    gt                          // [x, r, gt(shr(r, x), 0xffffff)]
+    0x4                         // [x, r, gt(shr(r, x), 0xffffff), 0x4]
+    shl                         // [x, r, shl(0x4, gt(shr(r, x), 0xffffff))]
     or                          // [x, r]
-    0xb5                        // [x, r, z]
-    dup3                        // [x, r, z, x]
-    dup3                        // [x, r, z, x, r]
-    shr                         // [x, r, z, shr(r, x)]
-    0x10000                     // [x, r, z, shr(r, x), 0x10000]
-    add                         // [x, r, z, add(0x10000, shr(r, x))]
-    swap2                       // [x, add(0x10000, shr(r, x)), z, r]
-    0x1                         // [x, add(0x10000, shr(r, x)), z, r, 0x1]
-    shr                         // [x, add(0x10000, shr(r, x)), z, shr(0x1, r)]
-    shl                         // [x, add(0x10000, shr(r, x)), z]
-    mul                         // [x, mul(z, add(0x10000, shr(r, x)))]
-    0x12                        // [x, mul(z, add(0x10000, shr(r, x))), 0x12]
+    0x10000                     // [x, r, 0x10000]
+    dup3                        // [x, r, 0x10000, x]
+    0xb5                        // [x, r, 0x10000, x, z]
+    dup4                        // [x, r, 0x10000, x, z, r]
+    0x1                         // [x, r, 0x10000, x, z, r, 0x1]
+    shr                         // [x, r, 0x10000, x, z, shr(0x1, r)]
+    shl                         // [x, r, 0x10000, x, z]
+    swap3                       // [x, z, 0x10000, x, r]
+    shr                         // [x, z, 0x10000, shr(r, x)]
+    add                         // [x, z, add(shr(r, x), 0x10000)]
+    mul                         // [x, mul(add(shr(r, x), 0x10000), z)]
+    0x12                        // [x, mul(add(shr(r, x), 0x10000), z), 0x12]
     shr                         // [x, z]
     dup1                        // [x, z, z]
     dup3                        // [x, z, z, x]

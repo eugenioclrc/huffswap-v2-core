@@ -29,28 +29,28 @@
     safeAddJump:
       0x24 calldataload       // [num2]
       0x04 calldataload       // [num1]
-      SAFE_ADD(0x00) 
+      SAFE_ADD() 
       0x00 mstore
       0x20 0x00 return
 
     safeSubJump:
       0x24 calldataload       // [num2]
       0x04 calldataload       // [num2, num1]
-      SAFE_SUB(0x00) 
+      SAFE_SUB() 
       0x00 mstore
       0x20 0x00 return
 
     safeMulJump:
       0x24 calldataload       // [num2]
       0x04 calldataload       // [num2, num1]
-      SAFE_MUL(0x00) 
+      SAFE_MUL() 
       0x00 mstore
       0x20 0x00 return
   
     safeDivJump:
       0x24 calldataload       // [num2]
       0x04 calldataload       // [num2, num1]
-      SAFE_DIV(0x00) 
+      SAFE_DIV() 
       0x00 mstore
       0x20 0x00 return
 
@@ -60,7 +60,7 @@
       0x24 calldataload
       0x04 calldataload
       
-      MUL_DIV(0x00) 0x00 mstore
+      MUL_DIV() 0x00 mstore
       0x20 0x00 return
 
     sqrtJump:

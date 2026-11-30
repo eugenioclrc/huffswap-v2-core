@@ -17,7 +17,7 @@
     0x04 0x1c revert
 
     mintJump:
-      MINT(0x00)      
+      MINT()      
 
     burnJump:
       stop

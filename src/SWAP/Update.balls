@@ -1,5 +1,5 @@
-extern REQUIRE(z0, err) stack(1, 0) writes(CONTROL_FLOW)
-extern _UPDATE_CUMULATIVE_IFNEED(z0) stack(3, 0) reads(CONTROL_FLOW)
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
+extern _UPDATE_CUMULATIVE_IFNEED() stack(3, 0) reads(CONTROL_FLOW)
 
 const FACTORY
 const PACKED_RESERVE_SLOT
@@ -10,24 +10,24 @@ const _SYNC_EVENT_SIGNATURE
 const P0CUMULATIVE_SLOT
 const P1CUMULATIVE_SLOT
 
-fn _UPDATE<z0>(balance0, balance1, reserve0, reserve1, blockTimestampLast) -> () {  
+fn _UPDATE(balance0, balance1, reserve0, reserve1, blockTimestampLast) -> () {  
   // if (balance0 > type(uint112).max || balance1 > type(uint112).max) revert Overflow();
   // bytes4(keccak256("Overflow()")) == 0x35278d12
   notOverflowBalance0 = iszero(gt(balance0, 0xffffffffffffffffffffffffffff))
   notOverflowBalance1 = iszero(gt(balance1, 0xffffffffffffffffffffffffffff))
-  REQUIRE<z0, 0x35278d12>(notOverflowBalance0)
-  REQUIRE<z0, 0x35278d12>(notOverflowBalance1)
+  REQUIRE<0x35278d12>(notOverflowBalance0)
+  REQUIRE<0x35278d12>(notOverflowBalance1)
 
-  _EMIT_SYNC<z0>(balance0, balance1)
-  _UPDATE_PACKED_RESERVE<z0>(balance0, balance1)
+  _EMIT_SYNC(balance0, balance1)
+  _UPDATE_PACKED_RESERVE(balance0, balance1)
         
   timeElapsed = and(sub(timestamp(), blockTimestampLast), 0xffffffff)
   
-  _UPDATE_CUMULATIVE_IFNEED<z0>(timeElapsed, reserve0, reserve1)
+  _UPDATE_CUMULATIVE_IFNEED(timeElapsed, reserve0, reserve1)
   
 }
 
-fn _UPDATE_PACKED_RESERVE<z0>(balance0, balance1) -> () reads(CONTROL_FLOW) writes(STORAGE) {
+fn _UPDATE_PACKED_RESERVE(balance0, balance1) -> () reads(CONTROL_FLOW) writes(STORAGE) {
   packedData = or(
       balance0,
       or(
@@ -41,16 +41,16 @@ fn _UPDATE_PACKED_RESERVE<z0>(balance0, balance1) -> () reads(CONTROL_FLOW) writ
   )
 }
 
-fn _EMIT_SYNC<z0>(balance0, balance1) -> () {
-  mstore(z0, balance0)
+fn _EMIT_SYNC(balance0, balance1) -> () {
+  mstore(0x00, balance0)
   mstore(0x20, balance1)
   // bytes4(keccak256("Sync(uint256,uint256)")) == 0x8b5b9b4f
-  log1(z0, 0x40, _SYNC_EVENT_SIGNATURE)  
+  log1(0x00, 0x40, _SYNC_EVENT_SIGNATURE)  
 }
 
 
 
-fn _UPDATE_CUMULATIVE<z0>(timeElapsed, reserve0, reserve1) -> (timeElapsed, reserve0, reserve1) {
+fn _UPDATE_CUMULATIVE(timeElapsed, reserve0, reserve1) -> (timeElapsed, reserve0, reserve1) {
   p0cumulative = sload(P0CUMULATIVE_SLOT)
   p1cumulative = sload(P1CUMULATIVE_SLOT)
 
