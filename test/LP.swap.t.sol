@@ -3,7 +3,7 @@ pragma solidity ^0.8.13;
 
 import {Test, console, Vm} from "forge-std/Test.sol";
 
-import {compile} from "./Deploy.sol";
+import {compile, deployPair} from "./Deploy.sol";
 
 using {compile} for Vm;
 
@@ -32,14 +32,7 @@ contract SwapTest is Test {
     error HookCallFail();
 
     function setUp() public {
-        bytes memory bytecode = vm.compile("src/LPToken.huff");
-        bytecode = abi.encodePacked(bytecode, abi.encode(FACTORY, TOKEN0, TOKEN1));
-        /// @solidity memory-safe-assembly
-
-        ILPToken _token;
-        assembly {
-            _token := create(0, add(bytecode, 0x20), mload(bytecode))
-        }
+        ILPToken _token = ILPToken(deployPair(vm, "src/LPToken.huff", FACTORY, TOKEN0, TOKEN1));
         lptoken = _token;
 
         address factoryUni = makeAddr("FACTORY_UNI");

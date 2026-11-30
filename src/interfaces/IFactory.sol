@@ -10,10 +10,13 @@ interface IHuffSwapFactory is IOwnable {
     error ErrZeroAddress();
     error ErrIdenticalAddress();
     error ErrPairExists();
-    error ErrNativoMustBeDeployed();
 
     function getPair(address fromToken, address toToken) external view returns (address pair);
     function allPairsLength() external view returns (uint256);
+    /// @dev Tokens of the pair being created; read by the pair constructor
+    function parameters() external view returns (address token0, address token1);
+    /// @dev keccak256 of the pair creation code (UniswapV2's INIT_CODE_HASH)
+    function pairCodeHash() external pure returns (bytes32);
     function allPairs(uint256 n) external view returns (address);
 
     /// @dev Event emitted when a new pair is created

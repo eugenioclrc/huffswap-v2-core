@@ -1,5 +1,4 @@
 #include "src/SWAP/main.huff"
-#include "Huff-Console/Console.huff"
 
 // Define Interface
 
@@ -32,155 +31,61 @@
 #define function transferFromAndCall(address,address,uint256,bytes) nonpayable returns (bool)
 #define function transferFromAndCall(address,address,uint256) nonpayable returns (bool)
 #define function MINIMUM_LIQUIDITY() pure returns (uint256)
+#define function parameters() view returns (address, address)
 
 
+// Size of CONSTRUCTOR in bytes: the runtime starts right after it in the initcode.
+// test/Factory.t.sol fails if it is wrong.
+#define constant CTOR_SIZE = 0x38
+
+// Deployed through CREATE2 by the factory with a constant initcode (so pair addresses follow
+// UniswapV2's pairFor / INIT_CODE_HASH). The runtime is returned with the immutables appended:
+// factory (= caller), token0 and token1, the tokens read from factory.parameters().
 #define macro CONSTRUCTOR() = takes(0) returns(0) {
-  codesize
-  0x0b
-  returndatasize
-  codecopy
-  0x0b codesize sub
-  returndatasize
-  return
+    [CTOR_SIZE] codesize sub                // [rs] runtime size
+    dup1 [CTOR_SIZE] returndatasize codecopy // mem[0, rs) = runtime
+    // parameters() selector ends at mem[rs + 0x24); staticcall overwrites it with (token0, token1)
+    0x89035730 dup2 0x04 add mstore      // [rs]
+    caller dup2 mstore                      // mem[rs] = factory
+    0x40                                    // [rs, retSize]
+    dup2 0x20 add                           // [rs, retSize, retOffset]
+    0x04                                    // [rs, retSize, retOffset, argsSize]
+    dup2                                    // [rs, retSize, retOffset, argsSize, argsOffset]
+    caller gas staticcall                   // [rs, ok]
+    iszero ctorFail jumpi
+    0x40 returndatasize lt ctorFail jumpi
+    0x60 add 0x00 return                    // return(0, rs + 0x60)
+    ctorFail:
+        0x00 0x00 revert
 }
 
 // Function Dispatching
+// Dispatch: swap is checked first (hottest call); everything else goes through a 64-bucket packed
+// jumptable indexed by a perfect hash of the selector, ((sig * 215) >> 17) & 63, and each target
+// re-checks the full selector. Measured with test/Dispatch.gas.t.sol: ~40 gas cheaper on average
+// than the old binary search for +44 bytes.
+// ponytail: the hash is perfect only for this selector set; a new function needs a new (M, shift),
+// search M in [1, 65536) and shift in [1, 40] for a collision-free ((sig * M) >> shift) & 63
+#define jumptable__packed PAIR_DISPATCH {
+    not_found jt_13 jt_6 not_found not_found not_found not_found not_found
+    jt_24 jt_10 jt_26 jt_25 not_found not_found not_found not_found
+    not_found jt_14 jt_8 not_found not_found not_found not_found not_found
+    jt_12 jt_11 jt_2 jt_19 jt_22 not_found jt_20 not_found
+    jt_17 jt_5 jt_27 not_found not_found not_found jt_15 jt_16
+    not_found jt_1 not_found not_found jt_23 not_found not_found not_found
+    not_found not_found jt_7 not_found jt_4 jt_18 not_found not_found
+    not_found jt_9 jt_21 not_found jt_3 not_found not_found jt_0
+}
+
 #define macro DISPATCHER() = takes (1) returns (1) {
-    // Identify which function is being called.
-    // [func sig]
+    // [sig]
     0x00 calldataload 0xE0 shr
-
-    // this is the most used function
-    dup1 __FUNC_SIG(swap) eq swapJump jumpi
-    
-    // pivot0 cut on function mint(address) returns (uint256) 0x6a627842
-    dup1 __FUNC_SIG(mint) lt pivot0 jumpi
-        // pivot00 cut on function transferFrom(address,address,uint256) returns (bool) 0x23b872dd
-        dup1 __FUNC_SIG(transferFrom) lt pivot00 jumpi
-                  
-            // pivot000 cut on function approve(address,uint256) returns (bool) 0x095ea7b3
-            dup1 __FUNC_SIG(approve) lt pivot000 jumpi
-              
-                // function approve(address,uint256) returns (bool)
-                dup1 __FUNC_SIG(approve)  eq approveJump   jumpi
-              
-                // function supportsInterface(bytes4) view returns (bool)
-                dup1 __FUNC_SIG(supportsInterface)  eq supportsInterfaceJump   jumpi
-              
-                // function name() view returns (string)
-                dup1 __FUNC_SIG(name)  eq nameJump   jumpi
-              
-                // function getReserves() view returns (uint112, uint112, uint32)
-                __FUNC_SIG(getReserves)  eq getReservesJump   jumpi
-
-                not_found jump
-              
-            pivot000:
-                // function transferFrom(address,address,uint256) returns (bool)
-                dup1 __FUNC_SIG(transferFrom)  eq transferFromJump   jumpi
-
-                // function transferAndCall(address,uint256) returns (bool)
-                dup1 __FUNC_SIG("transferAndCall(address,uint256)") eq transferAndCallJump   jumpi
-              
-                // function totalSupply() view returns (uint256)
-                dup1 __FUNC_SIG(totalSupply)  eq totalSupplyJump   jumpi
-              
-                __FUNC_SIG(token0) eq token0Jump jumpi
-              
-                not_found jump
-
-        pivot00:     
-            // pivot001 cut on function transferAndCall(address,uint256,bytes) returns (bool) 0x4000aea0
-            dup1 __FUNC_SIG("transferAndCall(address,uint256,bytes)") lt pivot001 jumpi
-              
-            // function decimals() view returns (uint8)
-            dup1 __FUNC_SIG(decimals)  eq decimalsJump   jumpi
-              
-            // function approveAndCall(address,uint256) returns (bool)
-            dup1 __FUNC_SIG("approveAndCall(address,uint256)")  eq approveAndCallJump   jumpi
-                    
-            // function transferAndCall(address,uint256,bytes) returns (bool)
-            __FUNC_SIG("transferAndCall(address,uint256,bytes)")  eq transferAndCallJump   jumpi
-
-            not_found jump
-              
-            pivot001:
-              
-                // function mint(address) returns (uint256)
-                dup1 __FUNC_SIG(mint)  eq mintJump   jumpi
-              
-                // function price0CumulativeLast() view returns (uint256)
-                dup1 __FUNC_SIG(price0CumulativeLast)  eq price0CumulativeLastJump   jumpi
-              
-                // function price1CumulativeLast() view returns (uint256)
-                __FUNC_SIG(price1CumulativeLast)  eq price1CumulativeLastJump   jumpi
-
-                not_found jump
-    
-    pivot0:
-            
-        // pivot01 cut on function skim(address) 0xbc25cf77
-        dup1 __FUNC_SIG(skim) lt pivot01 jumpi
-                  
-              // pivot010 cut on function burn(address) returns (uint256, uint256) 0x89afcb44
-              dup1 __FUNC_SIG(burn) lt pivot010 jumpi
-              
-                      dup1 __FUNC_SIG(burn)  eq burnJump   jumpi // 0x89afcb44
-
-                      // function mint(address) returns (uint256)
-                      dup1 __FUNC_SIG(mint)  eq mintJump   jumpi
-              
-                      // function balanceOf(address) view returns (uint256)
-                      dup1 __FUNC_SIG(balanceOf)  eq balanceOfJump   jumpi
-              
-                      // function kLast() view returns (uint256)
-                       __FUNC_SIG(kLast)  eq kLastJump   jumpi
-              
-              
-                      not_found jump
-              
-              pivot010:
-              
-              
-                      dup1 __FUNC_SIG(skim)  eq skimJump   jumpi
-                      // function symbol() view returns (string)
-                      dup1 __FUNC_SIG(symbol)  eq symbolJump   jumpi
-                      // function transfer(address,uint256) returns (bool)
-                      dup1 __FUNC_SIG(transfer)  eq transferJump   jumpi
-                       __FUNC_SIG(MINIMUM_LIQUIDITY) eq minLiquidityJump jumpi
-              
-                      not_found jump
-
-        pivot01:
-                  
-              // pivot011 cut on function transferFromAndCall(address,address,uint256) returns (bool) 0xd8fbe994
-              dup1 __FUNC_SIG("transferFromAndCall(address,address,uint256)") lt pivot011 jumpi
-              
-                      // function transferFromAndCall(address,address,uint256,bytes) returns (bool)
-                      dup1 __FUNC_SIG("transferFromAndCall(address,address,uint256,bytes)")  eq transferFromAndCallJump   jumpi
-
-                      dup1 __FUNC_SIG(token1) eq token1Jump jumpi
-
-                      // function approveAndCall(address,uint256,bytes) returns (bool)
-                      dup1 __FUNC_SIG("approveAndCall(address,uint256,bytes)")  eq approveAndCallJump   jumpi
-              
-              // function transferFromAndCall(address,address,uint256) returns (bool)
-                      dup1 __FUNC_SIG("transferFromAndCall(address,address,uint256)")  eq transferFromAndCallJump   jumpi
-                      __FUNC_SIG(factory) eq factoryJump jumpi
-              
-                      not_found jump
-              
-              pivot011:
-                      
-                      // function allowance(address,address) view returns (uint256)
-                      dup1 __FUNC_SIG(allowance)  eq allowanceJump   jumpi
-              
-                      // function sync()
-                      __FUNC_SIG(sync)  eq syncJump   jumpi
-             
-              
-                      not_found jump
-    
+    dup1 0x022c0d9f eq swapJump jumpi
+    // packed jumptable: 2-byte label per bucket; every target re-checks the full selector
+    dup1 0xd7 mul 0x10 shr 0x7e and      // [sig, (((sig * 215) >> 17) & 0x3f) * 2]
+    __tablestart(PAIR_DISPATCH) add      // [sig, ptr]
+    0x02 swap1 0x1e codecopy             // mem[0x1e..0x20] = label (fresh memory, so mload(0) == label)
+    0x00 mload jump
 
     not_found:
 
@@ -192,114 +97,169 @@
       SWAP()
       
     // function supportsInterface(bytes4) view returns (bool) 
+    jt_1:
+      0x01ffc9a7 sub not_found jumpi
     supportsInterfaceJump:
       SUPPORTS_INTERFACE_LP()
     
+    jt_7:
+      0x0dfe1681 sub not_found jumpi
     token0Jump:
       TOKEN0()
       0x00 mstore
       0x20 0x00 return
 
+    jt_22:
+      0xd21220a7 sub not_found jumpi
     token1Jump:
       TOKEN1()
       0x00 mstore
       0x20 0x00 return
 
 
+    jt_25:
+      0xc45a0155 sub not_found jumpi
     factoryJump:
       FACTORY()
       0x00 mstore
       0x20 0x00 return
       
     // function name() view returns (string) 
+    jt_2:
+      0x06fdde03 sub not_found jumpi
     nameJump:
       NAME()
 
     // function getReserves() view returns (uint112, uint112, uint32) 
+    jt_3:
+      0x0902f1ac sub not_found jumpi
     getReservesJump:
       GET_RESERVES()
 
     // function approve(address,uint256) returns (bool) 
+    jt_0:
+      0x095ea7b3 sub not_found jumpi
     approveJump:
       APPROVE()
 
     // function transferAndCall(address,uint256) returns (bool) 
     // function transferAndCall(address,uint256, bytes) returns (bool) 
+    jt_5:
+      0x1296ee62 sub not_found jumpi transferAndCallJump jump
+    jt_10:
+      0x4000aea0 sub not_found jumpi
     transferAndCallJump:
       TRANSFER_AND_CALL()
 
     // function totalSupply() view returns (uint256) 
+    jt_6:
+      0x18160ddd sub not_found jumpi
     totalSupplyJump:
       TOTAL_SUPPLY()
 
     // function transferFrom(address,address,uint256) returns (bool) 
+    jt_4:
+      0x23b872dd sub not_found jumpi
     transferFromJump:
       TRANSFER_FROM()
 
     // function decimals() view returns (uint8) 
+    jt_8:
+      0x313ce567 sub not_found jumpi
     decimalsJump:
       DECIMALS()
 
     // function approveAndCall(address,uint256) returns (bool) 
     // function approveAndCall(address,uint256,bytes) returns (bool) 
+    jt_9:
+      0x3177029f sub not_found jumpi approveAndCallJump jump
+    jt_23:
+      0xcae9ca51 sub not_found jumpi
     approveAndCallJump:
       APPROVE_AND_CALL()
 
 
     // function price0CumulativeLast() view returns (uint256) 
+    jt_12:
+      0x5909c0d5 sub not_found jumpi
     price0CumulativeLastJump:
       PRICE0_CUMULATIVE_LAST()
 
     // function price1CumulativeLast() view returns (uint256) 
+    jt_13:
+      0x5a3d5493 sub not_found jumpi
     price1CumulativeLastJump:
       PRICE1_CUMULATIVE_LAST()
 
     // function mint(address) returns (uint256) 
+    jt_11:
+      0x6a627842 sub not_found jumpi
     mintJump:
       MINT()
 
     // function balanceOf(address) view returns (uint256) 
+    jt_15:
+      0x70a08231 sub not_found jumpi
     balanceOfJump:
       BALANCE_OF()
 
     // function kLast() view returns (uint256) 
+    jt_16:
+      0x7464fc3d sub not_found jumpi
     kLastJump:
       K_LAST()
 
     // function burn(address) returns (uint256, uint256) 
+    jt_14:
+      0x89afcb44 sub not_found jumpi
     burnJump:
       BURN()
 
     // function symbol() view returns (string) 
+    jt_18:
+      0x95d89b41 sub not_found jumpi
     symbolJump:
       SYMBOL()
 
     // function transfer(address,uint256) returns (bool) 
+    jt_19:
+      0xa9059cbb sub not_found jumpi
     transferJump:
       TRANSFER()
 
     // function skim(address) 
+    jt_17:
+      0xbc25cf77 sub not_found jumpi
     skimJump:
       SKIM()
 
     // function transferFromAndCall(address,address,uint256) returns (bool) 
     // function transferFromAndCall(address,address,uint256,bytes) returns (bool) 
+    jt_21:
+      0xc1d34b89 sub not_found jumpi transferFromAndCallJump jump
+    jt_24:
+      0xd8fbe994 sub not_found jumpi
     transferFromAndCallJump:
       TRANSFER_FROM_AND_CALL()
     
     // function allowance(address,address) view returns (uint256) 
+    jt_26:
+      0xdd62ed3e sub not_found jumpi
     allowanceJump:
       ALLOWANCE()
     
     // function sync() 
+    jt_27:
+      0xfff6cae9 sub not_found jumpi
     syncJump:
       SYNC()
 
+    jt_20:
+      0xba9a7a56 sub not_found jumpi
     minLiquidityJump:
       [MINIMUM_LIQUIDITY] 0x00 mstore
       0x20 0x00 return
 }
-
 
 #define macro MAIN() = takes (0) returns (0) {
   callvalue nonPayableJUMP jumpi

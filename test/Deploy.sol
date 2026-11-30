@@ -1,6 +1,34 @@
-pragma solidity ^0.8.13;
+pragma solidity ^0.8.24;
 
 import {Vm} from "forge-std/Vm.sol";
+
+/// Stands in for HuffSwapFactory when a test deploys a pair: the pair constructor reads the
+/// tokens from parameters() and takes msg.sender as its factory.
+contract PairDeployer {
+    function parameters() external view returns (address token0, address token1) {
+        assembly {
+            token0 := tload(0)
+            token1 := tload(1)
+        }
+    }
+
+    function deploy(bytes memory initcode, address token0, address token1) external returns (address pair) {
+        assembly {
+            tstore(0, token0)
+            tstore(1, token1)
+            pair := create(0, add(initcode, 0x20), mload(initcode))
+            tstore(0, 0)
+            tstore(1, 0)
+        }
+        require(pair != address(0), "pair deploy failed");
+    }
+}
+
+/// Deploys the Huff pair `src` with `factory` as its factory (a PairDeployer is etched there if it has no code).
+function deployPair(Vm vm, string memory src, address factory, address token0, address token1) returns (address) {
+    if (factory.code.length == 0) vm.etch(factory, address(new PairDeployer()).code);
+    return PairDeployer(factory).deploy(compile(vm, src), token0, token1);
+}
 
 function compile(Vm vm, string memory _file) returns (bytes memory) {
     string[] memory cmd = new string[](5);
