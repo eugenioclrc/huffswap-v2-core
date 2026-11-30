@@ -1,6 +1,7 @@
 # Compiler files
 cache/
 out/
+.build-cache/
 
 # Ignores development broadcast logs
 !/broadcast
