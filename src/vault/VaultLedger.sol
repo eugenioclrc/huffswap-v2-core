@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.25;
+
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+
+/// @title VaultLedger
+/// @notice ERC-6909 ledger of internal balances. `id = uint256(uint160(token))` for tokens.
+///         Deposits credit what the vault actually received, so fee-on-transfer tokens work.
+abstract contract VaultLedger {
+    error InsufficientBalance();
+    error InsufficientPermission();
+    error InsufficientInputAmount();
+    error Reentrancy();
+
+    event Transfer(
+        address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount
+    );
+    event OperatorSet(address indexed owner, address indexed spender, bool approved);
+    event Approval(address indexed owner, address indexed spender, uint256 indexed id, uint256 amount);
+
+    /// keccak256("huffswap.vault.lock") - 1
+    uint256 private constant LOCK_SLOT = uint256(keccak256("huffswap.vault.lock")) - 1;
+
+    mapping(address owner => mapping(uint256 id => uint256)) public balanceOf;
+    mapping(address owner => mapping(address spender => mapping(uint256 id => uint256))) public allowance;
+    mapping(address owner => mapping(address spender => bool)) public isOperator;
+    mapping(uint256 id => uint256) public totalSupply;
+
+    modifier nonReentrant() {
+        uint256 slot = LOCK_SLOT;
+        uint256 locked;
+        assembly ("memory-safe") {
+            locked := tload(slot)
+        }
+        if (locked != 0) revert Reentrancy();
+        assembly ("memory-safe") {
+            tstore(slot, 1)
+        }
+        _;
+        assembly ("memory-safe") {
+            tstore(slot, 0)
+        }
+    }
+
+    function transfer(address receiver, uint256 id, uint256 amount) external nonReentrant returns (bool) {
+        _debit(msg.sender, id, amount);
+        _credit(receiver, id, amount);
+        emit Transfer(msg.sender, msg.sender, receiver, id, amount);
+        return true;
+    }
+
+    function transferFrom(address sender, address receiver, uint256 id, uint256 amount)
+        external
+        nonReentrant
+        returns (bool)
+    {
+        if (msg.sender != sender && !isOperator[sender][msg.sender]) {
+            uint256 allowed = allowance[sender][msg.sender][id];
+            if (allowed != type(uint256).max) {
+                if (allowed < amount) revert InsufficientPermission();
+                allowance[sender][msg.sender][id] = allowed - amount;
+            }
+        }
+        _debit(sender, id, amount);
+        _credit(receiver, id, amount);
+        emit Transfer(msg.sender, sender, receiver, id, amount);
+        return true;
+    }
+
+    function approve(address spender, uint256 id, uint256 amount) external nonReentrant returns (bool) {
+        allowance[msg.sender][spender][id] = amount;
+        emit Approval(msg.sender, spender, id, amount);
+        return true;
+    }
+
+    function setOperator(address spender, bool approved) external nonReentrant returns (bool) {
+        isOperator[msg.sender][spender] = approved;
+        emit OperatorSet(msg.sender, spender, approved);
+        return true;
+    }
+
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == 0x0f632fb3 || interfaceId == 0x01ffc9a7;
+    }
+
+    function deposit(address token, uint256 amount) external nonReentrant returns (uint256 received) {
+        received = _pull(token, amount);
+        uint256 id = _tokenId(token);
+        _credit(msg.sender, id, received);
+        emit Transfer(msg.sender, address(0), msg.sender, id, received);
+    }
+
+    function withdraw(address token, uint256 amount) external nonReentrant {
+        uint256 id = _tokenId(token);
+        _debit(msg.sender, id, amount);
+        emit Transfer(msg.sender, msg.sender, address(0), id, amount);
+        SafeTransferLib.safeTransfer(token, msg.sender, amount);
+    }
+
+    /// @dev Emits nothing: callers decide which EIP-6909 Transfer (if any) to emit.
+    function _credit(address owner, uint256 id, uint256 amount) internal {
+        balanceOf[owner][id] += amount;
+    }
+
+    /// @dev Emits nothing, see _credit.
+    function _debit(address owner, uint256 id, uint256 amount) internal {
+        uint256 balance = balanceOf[owner][id];
+        if (balance < amount) revert InsufficientBalance();
+        unchecked {
+            balanceOf[owner][id] = balance - amount;
+        }
+    }
+
+    /// @dev Pulls `amount` from msg.sender and returns what the vault actually received.
+    function _pull(address token, uint256 amount) internal returns (uint256 received) {
+        uint256 before = SafeTransferLib.balanceOf(token, address(this));
+        SafeTransferLib.safeTransferFrom(token, msg.sender, address(this), amount);
+        received = SafeTransferLib.balanceOf(token, address(this)) - before;
+        if (received == 0) revert InsufficientInputAmount();
+    }
+
+    function _tokenId(address token) internal pure returns (uint256) {
+        return uint256(uint160(token));
+    }
+}
