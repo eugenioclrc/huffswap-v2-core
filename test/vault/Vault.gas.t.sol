@@ -52,6 +52,38 @@ contract VaultBot {
         gasUsed = g - gasleft();
     }
 
+    function vaultSwapToInternal(address[] calldata path, uint256 amountIn)
+        external
+        returns (uint256 gasUsed, uint256 amountOut)
+    {
+        uint256 g = gasleft();
+        amountOut = vault.swapToInternal(path, amountIn, 0, block.timestamp);
+        gasUsed = g - gasleft();
+    }
+
+    function vaultSwapFromInternal(address[] calldata path, uint256 amountIn)
+        external
+        returns (uint256 gasUsed, uint256 amountOut)
+    {
+        uint256 g = gasleft();
+        amountOut = vault.swapFromInternal(path, amountIn, 0, address(this), block.timestamp);
+        gasUsed = g - gasleft();
+    }
+
+    function addLiquidity(address t0, address t1, uint256 amount, bool fromWallet) external returns (uint256 gasUsed) {
+        uint256 g = gasleft();
+        if (fromWallet) vault.addLiquidity(t0, t1, amount, amount, 0, 0, block.timestamp);
+        else vault.addLiquidityInternal(t0, t1, amount, amount, 0, 0, block.timestamp);
+        gasUsed = g - gasleft();
+    }
+
+    function removeLiquidity(address t0, address t1, uint256 shares, bool toWallet) external returns (uint256 gasUsed) {
+        uint256 g = gasleft();
+        if (toWallet) vault.removeLiquidity(t0, t1, shares, 0, 0, block.timestamp);
+        else vault.removeLiquidityInternal(t0, t1, shares, 0, 0, block.timestamp);
+        gasUsed = g - gasleft();
+    }
+
     function deposit(address token, uint256 amount) external returns (uint256 gasUsed) {
         uint256 g = gasleft();
         vault.deposit(token, amount);
@@ -107,8 +139,8 @@ contract VaultGasTest is Test {
         vault.deposit(A, LIQ);
         vault.deposit(B, 2 * LIQ);
         vault.deposit(C, LIQ);
-        vault.addLiquidity(A, B, LIQ, LIQ, 0, 0, block.timestamp);
-        vault.addLiquidity(B, C, LIQ, LIQ, 0, 0, block.timestamp);
+        vault.addLiquidityInternal(A, B, LIQ, LIQ, 0, 0, block.timestamp);
+        vault.addLiquidityInternal(B, C, LIQ, LIQ, 0, 0, block.timestamp);
         bot.deposit(A, BOT_FUNDS / 2);
         bot.deposit(B, BOT_FUNDS / 2);
         bot.deposit(C, BOT_FUNDS / 2);
@@ -120,6 +152,11 @@ contract VaultGasTest is Test {
         bot.v2Swap(A, 0.1 ether, uniPairs, _v2Outs(path, uniPairs, 0.1 ether));
         bot.vaultSwapInternal(path, 0.1 ether);
         bot.vaultSwapExactIn(path, 0.1 ether);
+        bot.vaultSwapToInternal(path, 0.1 ether);
+        bot.vaultSwapFromInternal(path, 0.1 ether);
+        // warm the bot's share slot and both liquidity paths on A/B
+        bot.addLiquidity(A, B, 1 ether, true);
+        bot.addLiquidity(A, B, 1 ether, false);
     }
 
     function test_gasComparison() public {
@@ -153,6 +190,25 @@ contract VaultGasTest is Test {
         _assertSolvent();
     }
 
+    function test_gasMixedSwaps() public {
+        address[] memory oneHop = _path(A, B);
+        address[] memory twoHops = _path(A, B, C);
+        emit log_named_uint("1 hop  | vault swapToInternal (pull)", _vaultMixed(oneHop, true));
+        emit log_named_uint("1 hop  | vault swapFromInternal (push)", _vaultMixed(oneHop, false));
+        emit log_named_uint("2 hops | vault swapToInternal (pull)", _vaultMixed(twoHops, true));
+        emit log_named_uint("2 hops | vault swapFromInternal (push)", _vaultMixed(twoHops, false));
+        _assertSolvent();
+    }
+
+    function test_gasLiquidity() public {
+        emit log_named_uint("addLiquidity (wallet)", bot.addLiquidity(A, B, AMOUNT_IN, true));
+        emit log_named_uint("addLiquidityInternal", bot.addLiquidity(A, B, AMOUNT_IN, false));
+        uint256 shares = vault.balanceOf(address(bot), uint256(vault.poolId(A, B))) / 4;
+        emit log_named_uint("removeLiquidity (wallet)", bot.removeLiquidity(A, B, shares, true));
+        emit log_named_uint("removeLiquidityInternal", bot.removeLiquidity(A, B, shares, false));
+        _assertSolvent();
+    }
+
     // ---- helpers ----
 
     function _v2(address[] memory path, address[] memory pairs) internal returns (uint256) {
@@ -173,6 +229,15 @@ contract VaultGasTest is Test {
         uint256 expected = _vaultExpectedOut(path);
         uint256 amountOut;
         (gasUsed, amountOut) = bot.vaultSwapExactIn(path, AMOUNT_IN);
+        assertEq(amountOut, expected, "vault must price like UniswapV2");
+    }
+
+    function _vaultMixed(address[] memory path, bool toInternal) internal returns (uint256 gasUsed) {
+        vm.warp(block.timestamp + 12);
+        uint256 expected = _vaultExpectedOut(path);
+        uint256 amountOut;
+        (gasUsed, amountOut) =
+            toInternal ? bot.vaultSwapToInternal(path, AMOUNT_IN) : bot.vaultSwapFromInternal(path, AMOUNT_IN);
         assertEq(amountOut, expected, "vault must price like UniswapV2");
     }
 

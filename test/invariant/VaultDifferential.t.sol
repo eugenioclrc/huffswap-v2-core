@@ -24,6 +24,8 @@ contract VaultHandler is Test {
     bytes32 public pid;
     address[3] public actors = [makeAddr("A"), makeAddr("B"), makeAddr("C")];
 
+    string[4] internal SWAP_OPS = ["swapInternal", "swapExactIn", "swapToInternal", "swapFromInternal"];
+
     string public failure;
     mapping(bytes32 => uint256) public calls;
     mapping(address => uint256) public donated;
@@ -112,19 +114,21 @@ contract VaultHandler is Test {
 
     // ------------------------------------------------------------ pool actions (differential)
 
-    function addLiquidity(uint256 d0, uint256 d1, uint8 who) external {
+    function addLiquidity(uint256 d0, uint256 d1, uint8 who, bool fromWallet) external {
         d0 = bound(d0, 1, 1e27);
         d1 = bound(d1, 1, 1e27);
         address a = actors[who % 3];
         (uint256 o0, uint256 o1) = _optimal(d0, d1);
         _give(v0, a, d0);
         _give(v1, a, d1);
-        vm.startPrank(a);
-        vault.deposit(address(v0), d0);
-        vault.deposit(address(v1), d1);
-        vm.stopPrank();
-        (bool okV, bytes memory rV) =
-            _vault(a, abi.encodeCall(vault.addLiquidity, (address(v0), address(v1), d0, d1, 0, 0, block.timestamp)));
+        if (!fromWallet) {
+            vm.startPrank(a);
+            vault.deposit(address(v0), d0);
+            vault.deposit(address(v1), d1);
+            vm.stopPrank();
+        }
+        (bool okV, bytes memory rV) = _vaultAdd(a, d0, d1, o0, o1, fromWallet);
+        string memory op = fromWallet ? "addWallet" : "addInternal";
         _give(u0, address(uni), o0);
         _give(u1, address(uni), o1);
         (bool okU, bytes memory rU) = address(uni).call(abi.encodeWithSignature("mint(address)", a));
@@ -133,22 +137,42 @@ contract VaultHandler is Test {
             deal(address(u0), address(uni), u0.balanceOf(address(uni)) - o0);
             deal(address(u1), address(uni), u1.balanceOf(address(uni)) - o1);
         }
-        _sameOutcome("add", okV, okU);
+        _sameOutcome(op, okV, okU);
         if (okV && okU) {
             (uint256 x0, uint256 x1, uint256 shares) = abi.decode(rV, (uint256, uint256, uint256));
-            if (x0 != o0 || x1 != o1) _fail("add: amounts differ from the V2 router");
-            if (shares != abi.decode(rU, (uint256))) _fail("add: shares differ");
+            if (x0 != o0 || x1 != o1) _fail(string.concat(op, ": amounts differ from the V2 router"));
+            if (shares != abi.decode(rU, (uint256))) _fail(string.concat(op, ": shares differ"));
         }
-        _compare("add");
+        _compare(op);
     }
 
-    function removeLiquidity(uint256 pct, uint8 who) external {
+    function _vaultAdd(address a, uint256 d0, uint256 d1, uint256 o0, uint256 o1, bool fromWallet)
+        internal
+        returns (bool ok, bytes memory ret)
+    {
+        uint256 w0 = v0.balanceOf(a);
+        uint256 w1 = v1.balanceOf(a);
+        bytes4 sel = fromWallet ? vault.addLiquidity.selector : vault.addLiquidityInternal.selector;
+        (ok, ret) = _vault(a, abi.encodeWithSelector(sel, address(v0), address(v1), d0, d1, 0, 0, block.timestamp));
+        if (ok && fromWallet && (w0 - v0.balanceOf(a) != o0 || w1 - v1.balanceOf(a) != o1)) {
+            _fail("addWallet: wallet pulled the wrong amounts");
+        }
+    }
+
+    function removeLiquidity(uint256 pct, uint8 who, bool toWallet) external {
         address a = actors[who % 3];
         uint256 shares = vault.balanceOf(a, uint256(pid)) * bound(pct, 1, 100) / 100;
-        uint256 b0 = vault.balanceOf(a, _tid(v0));
-        uint256 b1 = vault.balanceOf(a, _tid(v1));
-        (bool okV,) =
-            _vault(a, abi.encodeCall(vault.removeLiquidity, (address(v0), address(v1), shares, 0, 0, block.timestamp)));
+        uint256 b0 = toWallet ? v0.balanceOf(a) : vault.balanceOf(a, _tid(v0));
+        uint256 b1 = toWallet ? v1.balanceOf(a) : vault.balanceOf(a, _tid(v1));
+        (bool okV,) = _vault(
+            a,
+            toWallet
+                ? abi.encodeCall(vault.removeLiquidity, (address(v0), address(v1), shares, 0, 0, block.timestamp))
+                : abi.encodeCall(
+                        vault.removeLiquidityInternal, (address(v0), address(v1), shares, 0, 0, block.timestamp)
+                    )
+        );
+        string memory op = toWallet ? "removeWallet" : "removeInternal";
         uint256 c0 = u0.balanceOf(a);
         uint256 c1 = u1.balanceOf(a);
         vm.prank(a);
@@ -158,38 +182,49 @@ contract VaultHandler is Test {
             vm.prank(address(uni));
             uni.transfer(a, shares);
         }
-        _sameOutcome("remove", okV, okU);
-        if (vault.balanceOf(a, _tid(v0)) - b0 != u0.balanceOf(a) - c0) _fail("remove: amount0 differs");
-        if (vault.balanceOf(a, _tid(v1)) - b1 != u1.balanceOf(a) - c1) _fail("remove: amount1 differs");
-        _compare("remove");
+        _sameOutcome(op, okV, okU);
+        uint256 e0 = toWallet ? v0.balanceOf(a) : vault.balanceOf(a, _tid(v0));
+        uint256 e1 = toWallet ? v1.balanceOf(a) : vault.balanceOf(a, _tid(v1));
+        if (e0 - b0 != u0.balanceOf(a) - c0) _fail(string.concat(op, ": amount0 differs"));
+        if (e1 - b1 != u1.balanceOf(a) - c1) _fail(string.concat(op, ": amount1 differs"));
+        _compare(op);
     }
 
-    /// internal-balance swap or pull/push swap on the vault, router-style swap on the pair
-    function swap(uint256 amountIn, bool zeroForOne, bool exactIn, uint8 who) external {
+    /// one of the four swap variants on the vault, router-style swap on the pair
+    function swap(uint256 amountIn, bool zeroForOne, uint8 variant, uint8 who) external {
         (uint112 r0, uint112 r1,) = uni.getReserves();
         if (r0 == 0 || r1 == 0) return;
         amountIn = bound(amountIn, 1, 1e27);
         address a = actors[who % 3];
         (uint256 rIn, uint256 rOut) = zeroForOne ? (uint256(r0), uint256(r1)) : (uint256(r1), uint256(r0));
         uint256 out = amountIn * 997 * rOut / (rIn * 1000 + amountIn * 997);
-        (bool okV, bytes memory rV) = _vaultSwap(a, zeroForOne, exactIn, amountIn);
+        variant %= 4;
+        (bool okV, bytes memory rV) = _vaultSwap(a, zeroForOne, variant, amountIn);
         bool okU = _uniSwap(a, zeroForOne, amountIn, out);
-        _sameOutcome(exactIn ? "swapExactIn" : "swapInternal", okV, okU);
+        _sameOutcome(SWAP_OPS[variant], okV, okU);
         if (okV && okU && abi.decode(rV, (uint256)) != out) _fail("swap: amountOut differs");
         _compare("swap");
     }
 
-    function _vaultSwap(address a, bool zeroForOne, bool exactIn, uint256 amountIn)
+    /// 0 swapInternal, 1 swapExactIn (wallet to wallet), 2 swapToInternal, 3 swapFromInternal
+    function _vaultSwap(address a, bool zeroForOne, uint8 variant, uint256 amountIn)
         internal
         returns (bool, bytes memory)
     {
         address[] memory path = new address[](2);
         (path[0], path[1]) = zeroForOne ? (address(v0), address(v1)) : (address(v1), address(v0));
         _give(MockERC20(path[0]), a, amountIn);
-        if (exactIn) return _vault(a, abi.encodeCall(vault.swapExactIn, (path, amountIn, 0, a, block.timestamp)));
-        vm.prank(a);
-        vault.deposit(path[0], amountIn);
-        return _vault(a, abi.encodeCall(vault.swapInternal, (path, amountIn, 0, block.timestamp)));
+        bool inputInternal = variant == 0 || variant == 3;
+        if (inputInternal) {
+            vm.prank(a);
+            vault.deposit(path[0], amountIn);
+        }
+        if (variant == 0) return _vault(a, abi.encodeCall(vault.swapInternal, (path, amountIn, 0, block.timestamp)));
+        if (variant == 1) {
+            return _vault(a, abi.encodeCall(vault.swapExactIn, (path, amountIn, 0, a, block.timestamp)));
+        }
+        if (variant == 2) return _vault(a, abi.encodeCall(vault.swapToInternal, (path, amountIn, 0, block.timestamp)));
+        return _vault(a, abi.encodeCall(vault.swapFromInternal, (path, amountIn, 0, a, block.timestamp)));
     }
 
     function _uniSwap(address a, bool zeroForOne, uint256 amountIn, uint256 out) internal returns (bool ok) {
@@ -265,7 +300,16 @@ contract VaultDifferentialTest is Test {
 
     /// how often each action succeeded on both sides, to see that the campaign reaches every path
     function afterInvariant() public {
-        string[4] memory ops = ["add", "remove", "swapInternal", "swapExactIn"];
+        string[8] memory ops = [
+            "addWallet",
+            "addInternal",
+            "removeWallet",
+            "removeInternal",
+            "swapInternal",
+            "swapExactIn",
+            "swapToInternal",
+            "swapFromInternal"
+        ];
         for (uint256 i; i < ops.length; i++) {
             emit log_named_uint(string.concat(ops[i], " ok"), h.calls(keccak256(abi.encode(ops[i], true))));
             emit log_named_uint(string.concat(ops[i], " reverted"), h.calls(keccak256(abi.encode(ops[i], false))));

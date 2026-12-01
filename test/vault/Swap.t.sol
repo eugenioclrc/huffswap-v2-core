@@ -55,7 +55,7 @@ contract SwapTest is Test {
         _deposit(bob, t0, a0);
         _deposit(bob, t1, a1);
         vm.prank(bob);
-        vault.addLiquidity(address(t0), address(t1), a0, a1, 0, 0, block.timestamp);
+        vault.addLiquidityInternal(address(t0), address(t1), a0, a1, 0, 0, block.timestamp);
     }
 
     function _reserves(MockERC20 x, MockERC20 y) internal view returns (uint256 rx, uint256 ry) {
@@ -266,7 +266,7 @@ contract SwapTest is Test {
         (address t0, address t1) = address(fot) < address(b) ? (address(fot), address(b)) : (address(b), address(fot));
         (uint256 a0, uint256 a1) = t0 == address(fot) ? (99e18, 50e18) : (50e18, 99e18);
         vm.prank(bob);
-        vault.addLiquidity(t0, t1, a0, a1, 0, 0, block.timestamp);
+        vault.addLiquidityInternal(t0, t1, a0, a1, 0, 0, block.timestamp);
         (uint256 rf, uint256 rb) = _reserves(MockERC20(address(fot)), b);
         assertEq(rf, 99e18);
         deal(address(fot), alice, 10e18);
@@ -294,5 +294,143 @@ contract SwapTest is Test {
         assertTrue(rt.reentered());
         assertFalse(rt.reentrySucceeded());
         assertEq(bytes4(rt.reentryError()), VaultLedger.Reentrancy.selector);
+    }
+    // ------------------------------------------------------------ mixed variants
+
+    function _fundWallet(address who, MockERC20 t, uint256 amount) internal {
+        deal(address(t), who, amount);
+        vm.prank(who);
+        t.approve(address(vault), amount);
+    }
+
+    function test_swapToInternalPullsWalletCreditsInternal() public {
+        _seed(a, b, 100e18, 50e18);
+        _fundWallet(alice, a, 3e18);
+        uint256 expected = _out(3e18, 100e18, 50e18);
+        vm.recordLogs();
+        vm.prank(alice);
+        uint256 out = vault.swapToInternal(_path(a, b), 3e18, 0, block.timestamp);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(out, expected);
+        assertEq(a.balanceOf(alice), 0);
+        assertEq(vault.balanceOf(alice, _id(a)), 0);
+        assertEq(vault.balanceOf(alice, _id(b)), expected);
+        assertEq(b.balanceOf(alice), 0);
+        (uint256 ra, uint256 rb) = _reserves(a, b);
+        assertEq(ra, 103e18);
+        assertEq(rb, 50e18 - expected);
+        // the ERC-20 Transfer of the pull comes from the token, the vault emits only Swap + Sync
+        uint256 vaultLogs;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter == address(vault)) vaultLogs++;
+        }
+        assertEq(vaultLogs, 2);
+    }
+
+    function test_swapToInternalFeeOnTransferUsesReceived() public {
+        FeeOnTransferToken fot = new FeeOnTransferToken();
+        fot.initialize("F", "F", 18);
+        MockERC20 f = MockERC20(address(fot));
+        // the seeding deposit loses 1%: 99e18 is credited and pooled
+        _deposit(bob, f, 100e18);
+        _deposit(bob, b, 50e18);
+        (address t0, address t1) = address(f) < address(b) ? (address(f), address(b)) : (address(b), address(f));
+        (uint256 s0, uint256 s1) = t0 == address(f) ? (99e18, 50e18) : (50e18, 99e18);
+        vm.prank(bob);
+        vault.addLiquidityInternal(t0, t1, s0, s1, 0, 0, block.timestamp);
+        (uint256 rf, uint256 rb) = _reserves(f, b);
+        assertEq(rf, 99e18);
+        _fundWallet(alice, f, 10e18);
+        vm.prank(alice);
+        uint256 out = vault.swapToInternal(_path(f, b), 10e18, 0, block.timestamp);
+        assertEq(out, _out(9.9e18, rf, rb));
+        assertEq(vault.balanceOf(alice, _id(b)), out);
+    }
+
+    function test_swapToInternalErrors() public {
+        _seed(a, b, 100e18, 50e18);
+        _fundWallet(alice, a, 1e18);
+        uint256 expected = _out(1e18, 100e18, 50e18);
+        vm.startPrank(alice);
+        vm.expectRevert(HuffSwapVault.InsufficientOutputAmount.selector);
+        vault.swapToInternal(_path(a, b), 1e18, expected + 1, block.timestamp);
+        vm.expectRevert(HuffSwapVault.Expired.selector);
+        vault.swapToInternal(_path(a, b), 1e18, 0, block.timestamp - 1);
+        address[] memory p = new address[](1);
+        p[0] = address(a);
+        vm.expectRevert(HuffSwapVault.InvalidPath.selector);
+        vault.swapToInternal(p, 1e18, 0, block.timestamp);
+        vm.stopPrank();
+        FullFeeToken f = new FullFeeToken();
+        f.initialize("X", "X", 18);
+        deal(address(f), alice, 1e18);
+        vm.startPrank(alice);
+        f.approve(address(vault), 1e18);
+        vm.expectRevert(VaultLedger.InsufficientInputAmount.selector);
+        vault.swapToInternal(_path(MockERC20(address(f)), b), 1e18, 0, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_swapFromInternalDebitsInternalPushesToWallet() public {
+        _seed(a, b, 100e18, 50e18);
+        _deposit(alice, a, 2e18);
+        vm.prank(alice);
+        uint256 out = vault.swapFromInternal(_path(a, b), 2e18, 0, bob, block.timestamp);
+        assertEq(out, _out(2e18, 100e18, 50e18));
+        assertEq(vault.balanceOf(alice, _id(a)), 0);
+        assertEq(vault.balanceOf(alice, _id(b)), 0);
+        assertEq(vault.balanceOf(bob, _id(b)), 0);
+        assertEq(b.balanceOf(bob), out);
+        assertEq(a.balanceOf(address(vault)), 102e18);
+    }
+
+    function test_swapFromInternalErrors() public {
+        _seed(a, b, 100e18, 50e18);
+        _deposit(alice, a, 1e18);
+        uint256 expected = _out(1e18, 100e18, 50e18);
+        vm.startPrank(alice);
+        vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+        vault.swapFromInternal(_path(a, b), 1e18, 0, address(vault), block.timestamp);
+        vm.expectRevert(VaultLedger.InsufficientBalance.selector);
+        vault.swapFromInternal(_path(a, b), 1e18 + 1, 0, alice, block.timestamp);
+        vm.expectRevert(HuffSwapVault.InsufficientOutputAmount.selector);
+        vault.swapFromInternal(_path(a, b), 1e18, expected + 1, alice, block.timestamp);
+        vm.expectRevert(HuffSwapVault.Expired.selector);
+        vault.swapFromInternal(_path(a, b), 1e18, 0, alice, block.timestamp - 1);
+        address[] memory p = new address[](1);
+        p[0] = address(a);
+        vm.expectRevert(HuffSwapVault.InvalidPath.selector);
+        vault.swapFromInternal(p, 1e18, 0, alice, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_multiHopToAndFromInternal() public {
+        _seed(a, b, 100e18, 100e18);
+        _seed(b, c, 100e18, 100e18);
+        address[] memory p = new address[](3);
+        p[0] = address(a);
+        p[1] = address(b);
+        p[2] = address(c);
+        uint256 mid = _out(1e18, 100e18, 100e18);
+        uint256 expected = _out(mid, 100e18, 100e18);
+
+        _fundWallet(alice, a, 1e18);
+        vm.prank(alice);
+        uint256 out = vault.swapToInternal(p, 1e18, 0, block.timestamp);
+        assertEq(out, expected);
+        assertEq(vault.balanceOf(alice, _id(c)), expected);
+        assertEq(vault.balanceOf(alice, _id(b)), 0);
+        assertEq(a.balanceOf(alice), 0);
+
+        // back through the pools from the internal balance, out to the wallet
+        address[] memory q = new address[](3);
+        q[0] = address(c);
+        q[1] = address(b);
+        q[2] = address(a);
+        vm.prank(alice);
+        uint256 back = vault.swapFromInternal(q, expected, 0, alice, block.timestamp);
+        assertEq(vault.balanceOf(alice, _id(c)), 0);
+        assertEq(a.balanceOf(alice), back);
+        assertLt(back, 1e18);
     }
 }

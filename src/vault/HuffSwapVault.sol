@@ -58,6 +58,7 @@ contract HuffSwapVault is VaultLedger {
         }
     }
 
+    /// @notice Adds liquidity paid from the caller's wallet (needs token approvals). Shares go to the caller's ledger.
     function addLiquidity(
         address token0,
         address token1,
@@ -68,50 +69,70 @@ contract HuffSwapVault is VaultLedger {
         uint256 deadline
     ) external nonReentrant returns (uint256, uint256, uint256) {
         if (block.timestamp > deadline) revert Expired();
-        return _add(token0, token1, amount0Desired, amount1Desired, amount0Min, amount1Min);
+        return _add(token0, token1, amount0Desired, amount1Desired, amount0Min, amount1Min, true);
     }
 
-    function _add(address token0, address token1, uint256 desired0, uint256 desired1, uint256 min0, uint256 min1)
-        private
-        returns (uint256 amount0, uint256 amount1, uint256 shares)
-    {
+    /// @notice Adds liquidity paid from the caller's internal balances.
+    function addLiquidityInternal(
+        address token0,
+        address token1,
+        uint256 amount0Desired,
+        uint256 amount1Desired,
+        uint256 amount0Min,
+        uint256 amount1Min,
+        uint256 deadline
+    ) external nonReentrant returns (uint256, uint256, uint256) {
+        if (block.timestamp > deadline) revert Expired();
+        return _add(token0, token1, amount0Desired, amount1Desired, amount0Min, amount1Min, false);
+    }
+
+    /// @dev The mins apply to the optimal amounts. From the wallet, shares and reserves use what the vault
+    ///      actually received, so a fee-on-transfer token gives fewer shares and the pool never owes more than it holds.
+    function _add(
+        address token0,
+        address token1,
+        uint256 desired0,
+        uint256 desired1,
+        uint256 min0,
+        uint256 min1,
+        bool fromWallet
+    ) private returns (uint256 amount0, uint256 amount1, uint256 shares) {
         if (desired0 > type(uint112).max || desired1 > type(uint112).max) revert Overflow();
         bytes32 id = _sortedPoolId(token0, token1);
         Pool memory p = pools[id];
-        (amount0, amount1, shares) = _addAmounts(id, p, desired0, desired1);
+        (amount0, amount1) = _optimalAmounts(id, p, desired0, desired1);
         if (amount0 < min0) revert InsufficientAmount0();
         if (amount1 < min1) revert InsufficientAmount1();
-        _applyAdd(id, p, token0, token1, amount0, amount1, shares);
-    }
-
-    function _applyAdd(
-        bytes32 id,
-        Pool memory p,
-        address token0,
-        address token1,
-        uint256 amount0,
-        uint256 amount1,
-        uint256 shares
-    ) private {
-        _debit(msg.sender, _tokenId(token0), amount0);
-        _debit(msg.sender, _tokenId(token1), amount1);
-        totalSupply[uint256(id)] += shares;
-        _credit(msg.sender, uint256(id), shares);
-        emit Transfer(msg.sender, address(0), msg.sender, uint256(id), shares);
+        if (fromWallet) {
+            amount0 = _pull(token0, amount0);
+            amount1 = _pull(token1, amount1);
+        } else {
+            _debit(msg.sender, _tokenId(token0), amount0);
+            _debit(msg.sender, _tokenId(token1), amount1);
+        }
+        shares = _mintShares(id, p, amount0, amount1);
         _update(id, p, uint256(p.reserve0) + amount0, uint256(p.reserve1) + amount1);
         emit Mint(id, msg.sender, amount0, amount1, shares);
     }
 
-    /// @dev Router V2 `_addLiquidity` (optimal amounts, rounded down) plus the V2 share formula.
-    ///      The first mint also locks MINIMUM_LIQUIDITY on address(0).
-    function _addAmounts(bytes32 id, Pool memory p, uint256 desired0, uint256 desired1)
+    /// @dev Router V2 `_addLiquidity`: optimal amounts, rounded down.
+    function _optimalAmounts(bytes32 id, Pool memory p, uint256 desired0, uint256 desired1)
         private
-        returns (uint256 amount0, uint256 amount1, uint256 shares)
+        view
+        returns (uint256 amount0, uint256 amount1)
     {
+        if (totalSupply[uint256(id)] == 0) return (desired0, desired1);
+        uint256 amount1Optimal = desired0 * p.reserve1 / p.reserve0;
+        if (amount1Optimal <= desired1) return (desired0, amount1Optimal);
+        return (desired1 * p.reserve0 / p.reserve1, desired1);
+    }
+
+    /// @dev V2 share formula for the amounts the pool is about to hold. The first mint also locks
+    ///      MINIMUM_LIQUIDITY on address(0). Credits the shares to msg.sender.
+    function _mintShares(bytes32 id, Pool memory p, uint256 amount0, uint256 amount1) private returns (uint256 shares) {
         uint256 supply = totalSupply[uint256(id)];
         if (supply == 0) {
             if (uint256(id) <= type(uint160).max) revert PoolIdCollision();
-            (amount0, amount1) = (desired0, desired1);
             shares = FixedPointMathLib.sqrt(amount0 * amount1);
             if (shares <= MINIMUM_LIQUIDITY) revert InsufficientLiquidityMinted();
             shares -= MINIMUM_LIQUIDITY;
@@ -119,17 +140,15 @@ contract HuffSwapVault is VaultLedger {
             _credit(address(0), uint256(id), MINIMUM_LIQUIDITY);
             emit Transfer(msg.sender, address(0), address(0), uint256(id), MINIMUM_LIQUIDITY);
         } else {
-            uint256 amount1Optimal = desired0 * p.reserve1 / p.reserve0;
-            if (amount1Optimal <= desired1) {
-                (amount0, amount1) = (desired0, amount1Optimal);
-            } else {
-                (amount0, amount1) = (desired1 * p.reserve0 / p.reserve1, desired1);
-            }
             shares = FixedPointMathLib.min(amount0 * supply / p.reserve0, amount1 * supply / p.reserve1);
             if (shares == 0) revert InsufficientLiquidityMinted();
         }
+        totalSupply[uint256(id)] += shares;
+        _credit(msg.sender, uint256(id), shares);
+        emit Transfer(msg.sender, address(0), msg.sender, uint256(id), shares);
     }
 
+    /// @notice Burns shares and sends both tokens to the caller's wallet.
     function removeLiquidity(
         address token0,
         address token1,
@@ -139,6 +158,31 @@ contract HuffSwapVault is VaultLedger {
         uint256 deadline
     ) external nonReentrant returns (uint256 amount0, uint256 amount1) {
         if (block.timestamp > deadline) revert Expired();
+        (amount0, amount1) = _remove(token0, token1, shares, amount0Min, amount1Min);
+        SafeTransferLib.safeTransfer(token0, msg.sender, amount0);
+        SafeTransferLib.safeTransfer(token1, msg.sender, amount1);
+    }
+
+    /// @notice Burns shares and credits both tokens to the caller's internal balances.
+    function removeLiquidityInternal(
+        address token0,
+        address token1,
+        uint256 shares,
+        uint256 amount0Min,
+        uint256 amount1Min,
+        uint256 deadline
+    ) external nonReentrant returns (uint256 amount0, uint256 amount1) {
+        if (block.timestamp > deadline) revert Expired();
+        (amount0, amount1) = _remove(token0, token1, shares, amount0Min, amount1Min);
+        _credit(msg.sender, _tokenId(token0), amount0);
+        _credit(msg.sender, _tokenId(token1), amount1);
+    }
+
+    /// @dev All state is final when this returns; the caller only delivers the tokens (CEI).
+    function _remove(address token0, address token1, uint256 shares, uint256 min0, uint256 min1)
+        private
+        returns (uint256 amount0, uint256 amount1)
+    {
         bytes32 id = _sortedPoolId(token0, token1);
         Pool memory p = pools[id];
         uint256 supply = totalSupply[uint256(id)];
@@ -147,14 +191,12 @@ contract HuffSwapVault is VaultLedger {
         amount0 = shares * p.reserve0 / supply;
         amount1 = shares * p.reserve1 / supply;
         if (amount0 == 0 || amount1 == 0) revert InsufficientLiquidityBurned();
-        if (amount0 < amount0Min) revert InsufficientAmount0();
-        if (amount1 < amount1Min) revert InsufficientAmount1();
+        if (amount0 < min0) revert InsufficientAmount0();
+        if (amount1 < min1) revert InsufficientAmount1();
 
         _debit(msg.sender, uint256(id), shares);
         totalSupply[uint256(id)] = supply - shares;
         emit Transfer(msg.sender, msg.sender, address(0), uint256(id), shares);
-        _credit(msg.sender, _tokenId(token0), amount0);
-        _credit(msg.sender, _tokenId(token1), amount1);
         _update(id, p, p.reserve0 - amount0, p.reserve1 - amount1);
         emit Burn(id, msg.sender, amount0, amount1, shares);
     }
@@ -182,6 +224,34 @@ contract HuffSwapVault is VaultLedger {
         if (path.length < 2) revert InvalidPath();
         if (to == address(this)) revert InvalidReceiver();
         amountOut = _route(path, _pull(path[0], amountIn), amountOutMin);
+        SafeTransferLib.safeTransfer(path[path.length - 1], to, amountOut);
+    }
+
+    /// @notice Multi-hop exact-in swap: pulls path[0] from the wallet, credits the output to the caller's internal balance.
+    function swapToInternal(address[] calldata path, uint256 amountIn, uint256 amountOutMin, uint256 deadline)
+        external
+        nonReentrant
+        returns (uint256 amountOut)
+    {
+        if (block.timestamp > deadline) revert Expired();
+        if (path.length < 2) revert InvalidPath();
+        amountOut = _route(path, _pull(path[0], amountIn), amountOutMin);
+        _credit(msg.sender, _tokenId(path[path.length - 1]), amountOut);
+    }
+
+    /// @notice Multi-hop exact-in swap: debits path[0] from the caller's internal balance, pushes the output to `to`.
+    function swapFromInternal(
+        address[] calldata path,
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address to,
+        uint256 deadline
+    ) external nonReentrant returns (uint256 amountOut) {
+        if (block.timestamp > deadline) revert Expired();
+        if (path.length < 2) revert InvalidPath();
+        if (to == address(this)) revert InvalidReceiver();
+        _debit(msg.sender, _tokenId(path[0]), amountIn);
+        amountOut = _route(path, amountIn, amountOutMin);
         SafeTransferLib.safeTransfer(path[path.length - 1], to, amountOut);
     }
 
