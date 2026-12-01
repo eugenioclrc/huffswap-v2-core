@@ -7,7 +7,13 @@ import {MockERC20} from "forge-std/mocks/MockERC20.sol";
 
 import {HuffSwapVault} from "src/vault/HuffSwapVault.sol";
 import {VaultLedger} from "src/vault/VaultLedger.sol";
-import {FeeOnTransferToken, ReentrantToken} from "./mocks.sol";
+import {FeeOnTransferToken, PushReentrantToken, ReentrantToken} from "./mocks.sol";
+
+/// snapshotState/revertToState (the deprecated snapshot/revertTo warn)
+interface VmState {
+    function snapshotState() external returns (uint256);
+    function revertToState(uint256) external returns (bool);
+}
 
 contract LiquidityTest is Test {
     HuffSwapVault vault;
@@ -353,13 +359,13 @@ contract LiquidityTest is Test {
         uint256 got1 = s1 - r1;
         assertEq(shares, FixedPointMathLib.min(got0 * supply / r0, got1 * supply / r1));
         // the pool never owes more than it holds
-        assertGe(fot.balanceOf(address(vault)), x == address(fot) ? uint256(s0) : uint256(s1));
+        assertEq(fot.balanceOf(address(vault)), x == address(fot) ? uint256(s0) : uint256(s1));
     }
 
     function test_walletAddMatchesInternalAddOnIdenticalPool() public {
         uint256[3] memory wallet;
         uint256[3] memory internal_;
-        uint256 snap = vm.snapshot();
+        uint256 snap = VmState(address(vm)).snapshotState();
         _add(alice, 1000e18, 2000e18);
         _fund(bob, t0, 30e18);
         _fund(bob, t1, 20e18);
@@ -367,7 +373,7 @@ contract LiquidityTest is Test {
         (wallet[0], wallet[1], wallet[2]) =
             vault.addLiquidity(address(t0), address(t1), 30e18, 20e18, 0, 0, block.timestamp);
         (uint112 w0, uint112 w1,) = vault.pools(pid);
-        vm.revertTo(snap);
+        VmState(address(vm)).revertToState(snap);
         _add(alice, 1000e18, 2000e18);
         _deposit(bob, t0, 30e18);
         _deposit(bob, t1, 20e18);
@@ -451,10 +457,10 @@ contract LiquidityTest is Test {
 
     function test_walletRemoveMatchesInternalRemove() public {
         uint256 shares = _add(alice, 1000e18, 2000e18);
-        uint256 snap = vm.snapshot();
+        uint256 snap = VmState(address(vm)).snapshotState();
         vm.prank(alice);
         (uint256 w0, uint256 w1) = vault.removeLiquidity(address(t0), address(t1), shares, 0, 0, block.timestamp);
-        vm.revertTo(snap);
+        VmState(address(vm)).revertToState(snap);
         vm.prank(alice);
         (uint256 i0, uint256 i1) =
             vault.removeLiquidityInternal(address(t0), address(t1), shares, 0, 0, block.timestamp);
@@ -485,5 +491,23 @@ contract LiquidityTest is Test {
         assertFalse(rt.reentrySucceeded());
         assertEq(bytes4(rt.reentryError()), VaultLedger.Reentrancy.selector);
         assertGt(shares, 0);
+    }
+
+    function test_walletRemoveReentrancyBlockedOnPush() public {
+        PushReentrantToken rt = new PushReentrantToken();
+        rt.initialize("R", "R", 18);
+        (address x, address y) = address(rt) < address(t1) ? (address(rt), address(t1)) : (address(t1), address(rt));
+        deal(address(rt), alice, 1000e18);
+        deal(address(t1), alice, 1000e18);
+        vm.startPrank(alice);
+        rt.approve(address(vault), type(uint256).max);
+        t1.approve(address(vault), type(uint256).max);
+        (,, uint256 shares) = vault.addLiquidity(x, y, 1000e18, 1000e18, 0, 0, block.timestamp);
+        rt.arm(address(vault), abi.encodeCall(vault.removeLiquidity, (x, y, 1, 0, 0, block.timestamp)));
+        vault.removeLiquidity(x, y, shares, 0, 0, block.timestamp);
+        vm.stopPrank();
+        assertTrue(rt.reentered());
+        assertFalse(rt.reentrySucceeded());
+        assertEq(bytes4(rt.reentryError()), VaultLedger.Reentrancy.selector);
     }
 }

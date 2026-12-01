@@ -431,6 +431,8 @@ contract SwapTest is Test {
         uint256 back = vault.swapFromInternal(q, expected, 0, alice, block.timestamp);
         assertEq(vault.balanceOf(alice, _id(c)), 0);
         assertEq(a.balanceOf(alice), back);
-        assertLt(back, 1e18);
+        // reserves after the forward trip: a/b = (101, 100 - mid), b/c = (100 + mid, 100 - expected)
+        uint256 mid2 = _out(expected, 100e18 - expected, 100e18 + mid);
+        assertEq(back, _out(mid2, 100e18 - mid, 101e18));
     }
 }

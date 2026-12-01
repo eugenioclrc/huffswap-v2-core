@@ -48,6 +48,28 @@ contract FlakyBalanceToken {
     }
 }
 
+/// Calls an arbitrary target inside transfer (the vault's push side) and records the outcome.
+contract PushReentrantToken is MockERC20 {
+    address public target;
+    bytes public data;
+    bool public reentered;
+    bool public reentrySucceeded;
+    bytes public reentryError;
+
+    function arm(address target_, bytes calldata data_) external {
+        target = target_;
+        data = data_;
+    }
+
+    function transfer(address to, uint256 amount) public override returns (bool) {
+        if (target != address(0) && !reentered) {
+            reentered = true;
+            (reentrySucceeded, reentryError) = target.call(data);
+        }
+        return super.transfer(to, amount);
+    }
+}
+
 /// Calls an arbitrary target inside transferFrom and records the outcome of that call.
 contract ReentrantToken is MockERC20 {
     address public target;

@@ -190,20 +190,39 @@ contract VaultHandler is Test {
         _compare(op);
     }
 
+    /// V2 amountOut for the pair's current reserves
+    function _quote(bool zeroForOne, uint256 amountIn) internal view returns (uint256) {
+        (uint112 r0, uint112 r1,) = uni.getReserves();
+        (uint256 rIn, uint256 rOut) = zeroForOne ? (uint256(r0), uint256(r1)) : (uint256(r1), uint256(r0));
+        return amountIn * 997 * rOut / (rIn * 1000 + amountIn * 997);
+    }
+
     /// one of the four swap variants on the vault, router-style swap on the pair
     function swap(uint256 amountIn, bool zeroForOne, uint8 variant, uint8 who) external {
         (uint112 r0, uint112 r1,) = uni.getReserves();
         if (r0 == 0 || r1 == 0) return;
         amountIn = bound(amountIn, 1, 1e27);
         address a = actors[who % 3];
-        (uint256 rIn, uint256 rOut) = zeroForOne ? (uint256(r0), uint256(r1)) : (uint256(r1), uint256(r0));
-        uint256 out = amountIn * 997 * rOut / (rIn * 1000 + amountIn * 997);
+        uint256 out = _quote(zeroForOne, amountIn);
         variant %= 4;
+        string memory op = SWAP_OPS[variant];
+        uint256 before = _held(a, zeroForOne, variant);
         (bool okV, bytes memory rV) = _vaultSwap(a, zeroForOne, variant, amountIn);
         bool okU = _uniSwap(a, zeroForOne, amountIn, out);
-        _sameOutcome(SWAP_OPS[variant], okV, okU);
-        if (okV && okU && abi.decode(rV, (uint256)) != out) _fail("swap: amountOut differs");
-        _compare("swap");
+        _sameOutcome(op, okV, okU);
+        if (okV && okU) {
+            if (abi.decode(rV, (uint256)) != out) _fail(string.concat(op, ": amountOut differs"));
+            if (_held(a, zeroForOne, variant) - before != out) {
+                _fail(string.concat(op, ": receiver balance moved by the wrong amount"));
+            }
+        }
+        _compare(op);
+    }
+
+    /// the actor's balance of the output token where this variant delivers it: internal for 0 and 2, wallet for 1 and 3
+    function _held(address a, bool zeroForOne, uint8 variant) internal view returns (uint256) {
+        MockERC20 tOut = zeroForOne ? v1 : v0;
+        return variant == 0 || variant == 2 ? vault.balanceOf(a, _tid(tOut)) : tOut.balanceOf(a);
     }
 
     /// 0 swapInternal, 1 swapExactIn (wallet to wallet), 2 swapToInternal, 3 swapFromInternal
