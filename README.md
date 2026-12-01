@@ -48,6 +48,7 @@ Measured against `UniswapV2Pair` from the same state (details in [Benchmarks](#b
 - [Getting started](#getting-started)
 - [Using it with UniswapV2 periphery](#using-it-with-uniswapv2-periphery)
 - [Differences from UniswapV2](#differences-from-uniswapv2)
+- [Vault (experimental)](#vault-experimental)
 - [Project layout](#project-layout)
 - [Contributing](#contributing)
 
@@ -208,6 +209,36 @@ Events, return values, reserves, TWAP accumulators and fee math match UniswapV2P
 - The LP token also implements ERC1363 (`transferAndCall`, `transferFromAndCall`, `approveAndCall`) and ERC165.
 - No EIP-2612 `permit` (nor `nonces` / `DOMAIN_SEPARATOR`): ERC1363 covers the one-transaction flows instead (`transferAndCall` / `approveAndCall` to a contract implementing `onTransferReceived` / `onApprovalReceived`). `UniswapV2Router02.removeLiquidityWithPermit` and `removeLiquidityETHWithPermit` therefore revert; `removeLiquidity` after an `approve` works.
 
+## Vault (experimental)
+
+`src/vault/` is a different design, written in Solidity as a reference before any Huff port. It is one singleton contract that holds every token, with the pools inside it and an internal balance ledger for users:
+
+- **Ledger:** ERC-6909 (`balanceOf(owner, id)`, `transfer`, `transferFrom`, `approve`, `setOperator`). Token ids are `uint256(uint160(token))`. LP shares live in the same ledger with `id = uint256(poolId)`.
+- **Pools:** V2 math (0.3% fee, `MINIMUM_LIQUIDITY`, uint112 reserves, TWAP accumulators), stored as one packed slot per pool. There is no `skim`/`sync`: tokens sent straight to the vault belong to nobody.
+- **Entry points:** `deposit`/`withdraw`, `addLiquidity`/`removeLiquidity` (router-style optimal amounts, mins and deadline), `swapInternal` (pays and receives with internal balances, no token moves) and `swapExactIn` (pulls the input, pushes the output).
+- **Events:** `Transfer` (ERC-6909) only for `deposit`, `withdraw`, `transfer`, `transferFrom` and LP share mint/burn. Balance moves between a user and a pool (add, remove, swap) are carried by `Mint`, `Burn` and `Swap` instead, which saves two logs per swap. An indexer must read those too.
+
+Gas, measured in `test/vault/Vault.gas.t.sol` (same bot, same pools):
+
+| Scenario | Huff pair | UniswapV2 | Vault |
+| --- | --- | --- | --- |
+| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | **44,369** |
+| 2 hops, internal balances | 103,283 | 128,933 | **70,490** |
+| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,745 |
+| 2 hops, pull and push | 103,283 | 128,933 | 97,866 |
+| `deposit` / `withdraw` | | | 34,418 / 29,066 |
+
+The vault pays off for traders who keep a balance in it (arbitrage bots: break-even after about 4 one-hop or 2 two-hop swaps) and for multi-hop routes. A single one-hop swap without a deposit costs more than the Huff pair.
+
+Token support:
+
+- **Fee-on-transfer, input side:** supported. `deposit` and `swapExactIn` credit what the vault actually received.
+- **Fee-on-transfer, output side:** `amountOutMin` in `swapExactIn` bounds what the vault sends, not what `to` receives (same as UniswapV2's plain router functions). Include the output token's fee in `amountOutMin`.
+- **Not supported:** rebasing and reflection tokens, and tokens that charge the sender on top of the amount. The ledger never syncs with the real balance, so these break the solvency rule `balanceOf(vault) >= Σ balances + Σ reserves`.
+- **balanceOf must succeed:** a failed or short `balanceOf` reverts the pull instead of reading as zero.
+
+Tests: `test/vault/` (unit), `test/invariant/VaultDifferential.t.sol` (vault pool vs UniswapV2Pair on every action, plus solvency and share-supply invariants).
+
 ## Project layout
 
 ```
@@ -222,6 +253,7 @@ src/
   libraries/       SafeERC20, SafeMath, reentrancy guard, errors, hashing
   interfaces/      Solidity interfaces
   mocks/           Huff mocks used by tests
+  vault/           Experimental singleton vault (Solidity), see "Vault (experimental)"
 test/
   LP.*.t.sol       Pair unit tests (mint, burn, swap, update, flash loans)
   LP.parity.t.sol  Behavior parity with UniswapV2Pair
