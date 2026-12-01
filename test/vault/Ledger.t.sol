@@ -81,7 +81,6 @@ contract LedgerTest is Test {
         vault.deposit(address(flaky), 1);
     }
 
-    /// a token address with no code fails the strict balance read before anything moves
     function test_depositFullFeeTokenReverts() public {
         FullFeeToken t = new FullFeeToken();
         t.initialize("F", "F", 18);
@@ -111,6 +110,7 @@ contract LedgerTest is Test {
         vm.stopPrank();
     }
 
+    /// a token address with no code fails the strict balance read before anything moves
     function test_depositNonTokenReverts() public {
         vm.prank(user);
         vm.expectRevert(VaultLedger.BalanceReadFailed.selector);
