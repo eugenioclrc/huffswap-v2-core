@@ -2,6 +2,7 @@
 pragma solidity 0.8.25;
 
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {VaultLedger} from "./VaultLedger.sol";
 
 /// @title HuffSwapVault
@@ -16,10 +17,21 @@ contract HuffSwapVault is VaultLedger {
     error InsufficientAmount1();
     error Overflow();
     error PoolIdCollision();
+    error InvalidPath();
+    error InsufficientLiquidity();
+    error InsufficientOutputAmount();
 
     event Mint(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares);
     event Burn(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares);
     event Sync(bytes32 indexed poolId, uint112 reserve0, uint112 reserve1);
+    event Swap(
+        bytes32 indexed poolId,
+        address indexed sender,
+        uint256 amount0In,
+        uint256 amount1In,
+        uint256 amount0Out,
+        uint256 amount1Out
+    );
 
     struct Pool {
         uint112 reserve0;
@@ -142,6 +154,67 @@ contract HuffSwapVault is VaultLedger {
         _credit(msg.sender, _tokenId(token1), amount1);
         _update(id, p, p.reserve0 - amount0, p.reserve1 - amount1);
         emit Burn(id, msg.sender, amount0, amount1, shares);
+    }
+
+    /// @notice Multi-hop exact-in swap paid from and credited to the caller's internal balances.
+    function swapInternal(address[] calldata path, uint256 amountIn, uint256 amountOutMin, uint256 deadline)
+        external
+        nonReentrant
+        returns (uint256 amountOut)
+    {
+        if (block.timestamp > deadline) revert Expired();
+        if (path.length < 2) revert InvalidPath();
+        _debit(msg.sender, _tokenId(path[0]), amountIn);
+        amountOut = _route(path, amountIn, amountOutMin);
+        _credit(msg.sender, _tokenId(path[path.length - 1]), amountOut);
+    }
+
+    /// @notice Multi-hop exact-in swap: pulls path[0] (the received amount is what is swapped), pushes the output to `to`.
+    function swapExactIn(
+        address[] calldata path,
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address to,
+        uint256 deadline
+    ) external nonReentrant returns (uint256 amountOut) {
+        if (block.timestamp > deadline) revert Expired();
+        if (path.length < 2) revert InvalidPath();
+        amountOut = _route(path, _pull(path[0], amountIn), amountOutMin);
+        SafeTransferLib.safeTransfer(path[path.length - 1], to, amountOut);
+    }
+
+    function _route(address[] calldata path, uint256 amountIn, uint256 amountOutMin)
+        private
+        returns (uint256 amountOut)
+    {
+        amountOut = amountIn;
+        for (uint256 i; i + 1 < path.length; ++i) {
+            amountOut = _swap(path[i], path[i + 1], amountOut);
+        }
+        if (amountOut < amountOutMin) revert InsufficientOutputAmount();
+    }
+
+    /// @dev V2 formula (0.3% fee). The K check is implied: amountOut is computed here, not chosen by the caller.
+    function _swap(address tokenIn, address tokenOut, uint256 amountIn) private returns (uint256 amountOut) {
+        if (amountIn == 0) revert InsufficientInputAmount();
+        bool zeroForOne = tokenIn < tokenOut;
+        bytes32 id = zeroForOne ? poolId(tokenIn, tokenOut) : poolId(tokenOut, tokenIn);
+        Pool memory p = pools[id];
+        (uint256 reserveIn, uint256 reserveOut) =
+            zeroForOne ? (uint256(p.reserve0), uint256(p.reserve1)) : (uint256(p.reserve1), uint256(p.reserve0));
+        if (reserveIn == 0 || reserveOut == 0) revert InsufficientLiquidity();
+
+        uint256 amountInWithFee = amountIn * 997;
+        amountOut = amountInWithFee * reserveOut / (reserveIn * 1000 + amountInWithFee);
+        if (amountOut == 0) revert InsufficientOutputAmount();
+
+        if (zeroForOne) {
+            _update(id, p, reserveIn + amountIn, reserveOut - amountOut);
+            emit Swap(id, msg.sender, amountIn, 0, 0, amountOut);
+        } else {
+            _update(id, p, reserveOut - amountOut, reserveIn + amountIn);
+            emit Swap(id, msg.sender, 0, amountIn, amountOut, 0);
+        }
     }
 
     function _sortedPoolId(address token0, address token1) private pure returns (bytes32) {
