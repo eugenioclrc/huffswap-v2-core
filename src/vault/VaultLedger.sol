@@ -12,6 +12,7 @@ abstract contract VaultLedger {
     error InsufficientInputAmount();
     error Reentrancy();
     error BalanceReadFailed();
+    error InvalidReceiver();
 
     event Transfer(
         address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount
@@ -45,6 +46,7 @@ abstract contract VaultLedger {
     }
 
     function transfer(address receiver, uint256 id, uint256 amount) external nonReentrant returns (bool) {
+        _checkReceiver(receiver);
         _debit(msg.sender, id, amount);
         _credit(receiver, id, amount);
         emit Transfer(msg.sender, msg.sender, receiver, id, amount);
@@ -56,6 +58,7 @@ abstract contract VaultLedger {
         nonReentrant
         returns (bool)
     {
+        _checkReceiver(receiver);
         if (msg.sender != sender && !isOperator[sender][msg.sender]) {
             uint256 allowed = allowance[sender][msg.sender][id];
             if (allowed != type(uint256).max) {
@@ -97,6 +100,11 @@ abstract contract VaultLedger {
         _debit(msg.sender, id, amount);
         emit Transfer(msg.sender, msg.sender, address(0), id, amount);
         SafeTransferLib.safeTransfer(token, msg.sender, amount);
+    }
+
+    /// @dev Balances sent to address(0) or to the vault itself could never be recovered.
+    function _checkReceiver(address receiver) internal view {
+        if (receiver == address(0) || receiver == address(this)) revert InvalidReceiver();
     }
 
     /// @dev Emits nothing: callers decide which EIP-6909 Transfer (if any) to emit.

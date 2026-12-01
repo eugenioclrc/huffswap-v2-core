@@ -6,7 +6,7 @@ import {MockERC20} from "forge-std/mocks/MockERC20.sol";
 
 import {HuffSwapVault} from "src/vault/HuffSwapVault.sol";
 import {VaultLedger} from "src/vault/VaultLedger.sol";
-import {FeeOnTransferToken, ReentrantToken} from "./mocks.sol";
+import {FeeOnTransferToken, FullFeeToken, ReentrantToken} from "./mocks.sol";
 
 contract SwapTest is Test {
     HuffSwapVault vault;
@@ -111,6 +111,56 @@ contract SwapTest is Test {
         else emit Swap(pid, alice, 0, 1e18, expected, 0);
         vm.prank(alice);
         vault.swapInternal(_path(a, b), 1e18, 0, block.timestamp);
+    }
+
+    function test_swapEmitsSwapEventReverseDirection() public {
+        _seed(a, b, 100e18, 50e18);
+        _deposit(alice, b, 1e18);
+        (MockERC20 t0,) = _sorted(a, b);
+        uint256 expected = _out(1e18, 50e18, 100e18);
+        bytes32 pid = vault.poolId(address(_min(a, b)), address(_max(a, b)));
+        vm.expectEmit(true, true, false, true);
+        if (t0 == b) emit Swap(pid, alice, 1e18, 0, 0, expected);
+        else emit Swap(pid, alice, 0, 1e18, expected, 0);
+        vm.prank(alice);
+        vault.swapInternal(_path(b, a), 1e18, 0, block.timestamp);
+    }
+
+    function test_swapZeroAmountReverts() public {
+        _seed(a, b, 100e18, 50e18);
+        vm.prank(alice);
+        vm.expectRevert(VaultLedger.InsufficientInputAmount.selector);
+        vault.swapInternal(_path(a, b), 0, 0, block.timestamp);
+    }
+
+    function test_swapAmountAboveUint112Reverts() public {
+        _seed(a, b, 100e18, 50e18);
+        uint256 big = uint256(type(uint112).max) + 1;
+        _deposit(alice, a, big);
+        vm.prank(alice);
+        vm.expectRevert(HuffSwapVault.Overflow.selector);
+        vault.swapInternal(_path(a, b), big, 0, block.timestamp);
+    }
+
+    function test_swapExactInFullFeeTokenReverts() public {
+        FullFeeToken f = new FullFeeToken();
+        f.initialize("F", "F", 18);
+        deal(address(f), alice, 1e18);
+        vm.startPrank(alice);
+        f.approve(address(vault), 1e18);
+        vm.expectRevert(VaultLedger.InsufficientInputAmount.selector);
+        vault.swapExactIn(_path(MockERC20(address(f)), b), 1e18, 0, alice, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_swapExactInToVaultReverts() public {
+        _seed(a, b, 100e18, 50e18);
+        deal(address(a), alice, 1e18);
+        vm.startPrank(alice);
+        a.approve(address(vault), 1e18);
+        vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+        vault.swapExactIn(_path(a, b), 1e18, 0, address(vault), block.timestamp);
+        vm.stopPrank();
     }
 
     function _min(MockERC20 x, MockERC20 y) internal pure returns (MockERC20 r) {
@@ -233,7 +283,10 @@ contract SwapTest is Test {
         rt.initialize("R", "R", 18);
         _seed(MockERC20(address(rt)), b, 100e18, 50e18);
         deal(address(rt), alice, 1e18);
-        rt.arm(address(vault), abi.encodeCall(vault.swapExactIn, (_path(MockERC20(address(rt)), b), 1, 0, alice, block.timestamp)));
+        rt.arm(
+            address(vault),
+            abi.encodeCall(vault.swapExactIn, (_path(MockERC20(address(rt)), b), 1, 0, alice, block.timestamp))
+        );
         vm.startPrank(alice);
         rt.approve(address(vault), 1e18);
         vault.swapExactIn(_path(MockERC20(address(rt)), b), 1e18, 0, alice, block.timestamp);

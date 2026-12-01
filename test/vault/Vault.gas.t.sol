@@ -8,7 +8,6 @@ import {ILPToken} from "src/interfaces/ILPToken.sol";
 import {IERC20} from "src/interfaces/IERC20.sol";
 import {HuffSwapVault} from "src/vault/HuffSwapVault.sol";
 
-
 /// Trader contract. Gas is measured inside it so all arms pay the same call overhead.
 contract VaultBot {
     HuffSwapVault immutable vault;
@@ -214,7 +213,8 @@ contract VaultGasTest is Test {
         uint256[3] memory reserves = [uint256(ab0), uint256(ab1) + bc0, uint256(bc1)];
         address[3] memory t = [A, B, C];
         for (uint256 i; i < 3; ++i) {
-            uint256 owed = reserves[i] + vault.balanceOf(address(bot), uint256(uint160(t[i]))) + vault.balanceOf(address(this), uint256(uint160(t[i])));
+            uint256 owed = reserves[i] + vault.balanceOf(address(bot), uint256(uint160(t[i])))
+                + vault.balanceOf(address(this), uint256(uint160(t[i])));
             assertEq(IERC20(t[i]).balanceOf(address(vault)), owed, "vault insolvent");
         }
     }

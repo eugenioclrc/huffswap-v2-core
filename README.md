@@ -222,13 +222,13 @@ Gas, measured in `test/vault/Vault.gas.t.sol` (same bot, same pools):
 
 | Scenario | Huff pair | UniswapV2 | Vault |
 | --- | --- | --- | --- |
-| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | **44,369** |
-| 2 hops, internal balances | 103,283 | 128,933 | **70,490** |
-| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,745 |
-| 2 hops, pull and push | 103,283 | 128,933 | 97,866 |
+| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | **44,401** |
+| 2 hops, internal balances | 103,283 | 128,933 | **70,554** |
+| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,811 |
+| 2 hops, pull and push | 103,283 | 128,933 | 97,964 |
 | `deposit` / `withdraw` | | | 34,418 / 29,066 |
 
-The vault pays off for traders who keep a balance in it (arbitrage bots: break-even after about 4 one-hop or 2 two-hop swaps) and for multi-hop routes. A single one-hop swap without a deposit costs more than the Huff pair.
+The vault pays off for traders who keep a balance in it (arbitrage bots: break-even after about 5 one-hop or 2 two-hop swaps) and for multi-hop routes. A single one-hop swap without a deposit costs more than the Huff pair.
 
 Token support:
 
@@ -236,6 +236,7 @@ Token support:
 - **Fee-on-transfer, output side:** `amountOutMin` in `swapExactIn` bounds what the vault sends, not what `to` receives (same as UniswapV2's plain router functions). Include the output token's fee in `amountOutMin`.
 - **Not supported:** rebasing and reflection tokens, and tokens that charge the sender on top of the amount. The ledger never syncs with the real balance, so these break the solvency rule `balanceOf(vault) >= Σ balances + Σ reserves`.
 - **balanceOf must succeed:** a failed or short `balanceOf` reverts the pull instead of reading as zero.
+- **Receivers:** `transfer`/`transferFrom` to `address(0)` or the vault revert, and so does `swapExactIn` with `to` set to the vault.
 
 Tests: `test/vault/` (unit), `test/invariant/VaultDifferential.t.sol` (vault pool vs UniswapV2Pair on every action, plus solvency and share-supply invariants).
 

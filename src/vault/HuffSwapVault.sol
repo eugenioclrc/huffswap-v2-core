@@ -49,6 +49,7 @@ contract HuffSwapVault is VaultLedger {
     mapping(bytes32 poolId => Pool) public pools;
     mapping(bytes32 poolId => Oracle) public oracles;
 
+    /// @notice Pool key for a token pair. Tokens must be sorted (token0 < token1), otherwise the id matches no pool.
     function poolId(address token0, address token1) public pure returns (bytes32 id) {
         assembly ("memory-safe") {
             mstore(0x00, token0)
@@ -74,6 +75,7 @@ contract HuffSwapVault is VaultLedger {
         private
         returns (uint256 amount0, uint256 amount1, uint256 shares)
     {
+        if (desired0 > type(uint112).max || desired1 > type(uint112).max) revert Overflow();
         bytes32 id = _sortedPoolId(token0, token1);
         Pool memory p = pools[id];
         (amount0, amount1, shares) = _addAmounts(id, p, desired0, desired1);
@@ -140,6 +142,7 @@ contract HuffSwapVault is VaultLedger {
         bytes32 id = _sortedPoolId(token0, token1);
         Pool memory p = pools[id];
         uint256 supply = totalSupply[uint256(id)];
+        if (supply == 0) revert InsufficientLiquidityBurned();
 
         amount0 = shares * p.reserve0 / supply;
         amount1 = shares * p.reserve1 / supply;
@@ -170,15 +173,14 @@ contract HuffSwapVault is VaultLedger {
     }
 
     /// @notice Multi-hop exact-in swap: pulls path[0] (the received amount is what is swapped), pushes the output to `to`.
-    function swapExactIn(
-        address[] calldata path,
-        uint256 amountIn,
-        uint256 amountOutMin,
-        address to,
-        uint256 deadline
-    ) external nonReentrant returns (uint256 amountOut) {
+    function swapExactIn(address[] calldata path, uint256 amountIn, uint256 amountOutMin, address to, uint256 deadline)
+        external
+        nonReentrant
+        returns (uint256 amountOut)
+    {
         if (block.timestamp > deadline) revert Expired();
         if (path.length < 2) revert InvalidPath();
+        if (to == address(this)) revert InvalidReceiver();
         amountOut = _route(path, _pull(path[0], amountIn), amountOutMin);
         SafeTransferLib.safeTransfer(path[path.length - 1], to, amountOut);
     }
@@ -197,6 +199,7 @@ contract HuffSwapVault is VaultLedger {
     /// @dev V2 formula (0.3% fee). The K check is implied: amountOut is computed here, not chosen by the caller.
     function _swap(address tokenIn, address tokenOut, uint256 amountIn) private returns (uint256 amountOut) {
         if (amountIn == 0) revert InsufficientInputAmount();
+        if (amountIn > type(uint112).max) revert Overflow();
         bool zeroForOne = tokenIn < tokenOut;
         bytes32 id = zeroForOne ? poolId(tokenIn, tokenOut) : poolId(tokenOut, tokenIn);
         Pool memory p = pools[id];

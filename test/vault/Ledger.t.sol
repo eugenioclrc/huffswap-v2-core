@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {MockERC20} from "forge-std/mocks/MockERC20.sol";
 
 import {VaultLedger} from "src/vault/VaultLedger.sol";
-import {FeeOnTransferToken, FlakyBalanceToken, ReentrantToken} from "./mocks.sol";
+import {FeeOnTransferToken, FlakyBalanceToken, FullFeeToken, ReentrantToken} from "./mocks.sol";
 
 contract LedgerHarness is VaultLedger {}
 
@@ -82,6 +82,35 @@ contract LedgerTest is Test {
     }
 
     /// a token address with no code fails the strict balance read before anything moves
+    function test_depositFullFeeTokenReverts() public {
+        FullFeeToken t = new FullFeeToken();
+        t.initialize("F", "F", 18);
+        _fund(t, user, 1e18);
+        vm.prank(user);
+        vm.expectRevert(VaultLedger.InsufficientInputAmount.selector);
+        vault.deposit(address(t), 1e18);
+    }
+
+    function test_transferToZeroOrVaultReverts() public {
+        _deposit(user, 10);
+        vm.startPrank(user);
+        vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+        vault.transfer(address(0), id, 1);
+        vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+        vault.transfer(address(vault), id, 1);
+        vm.stopPrank();
+    }
+
+    function test_transferFromToZeroOrVaultReverts() public {
+        _deposit(user, 10);
+        vm.startPrank(user);
+        vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+        vault.transferFrom(user, address(0), id, 1);
+        vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+        vault.transferFrom(user, address(vault), id, 1);
+        vm.stopPrank();
+    }
+
     function test_depositNonTokenReverts() public {
         vm.prank(user);
         vm.expectRevert(VaultLedger.BalanceReadFailed.selector);

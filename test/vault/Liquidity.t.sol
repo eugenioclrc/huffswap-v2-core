@@ -231,6 +231,24 @@ contract LiquidityTest is Test {
         assertEq(vault.balanceOf(bob, _id(t0)), big);
     }
 
+    function test_removeFromEmptyPoolReverts() public {
+        vm.prank(alice);
+        vm.expectRevert(HuffSwapVault.InsufficientLiquidityBurned.selector);
+        vault.removeLiquidity(address(t0), address(t1), 1, 0, 0, block.timestamp);
+    }
+
+    function test_addDesiredAboveUint112Reverts() public {
+        uint256 big = uint256(type(uint112).max) + 1;
+        _deposit(alice, t0, big);
+        _deposit(alice, t1, big);
+        vm.startPrank(alice);
+        vm.expectRevert(HuffSwapVault.Overflow.selector);
+        vault.addLiquidity(address(t0), address(t1), big, 1e18, 0, 0, block.timestamp);
+        vm.expectRevert(HuffSwapVault.Overflow.selector);
+        vault.addLiquidity(address(t0), address(t1), 1e18, big, 0, 0, block.timestamp);
+        vm.stopPrank();
+    }
+
     function test_twapAccumulates() public {
         vm.warp(1000);
         _add(alice, 1000e18, 2000e18);

@@ -13,6 +13,14 @@ contract FeeOnTransferToken is MockERC20 {
     }
 }
 
+/// transferFrom succeeds but delivers nothing: a 100% fee.
+contract FullFeeToken is MockERC20 {
+    function transferFrom(address from, address, uint256 amount) public override returns (bool) {
+        _balanceOf[from] -= amount;
+        return true;
+    }
+}
+
 /// Once armed, balanceOf reverts until the next transferFrom: the read before a pull fails and
 /// the read after it succeeds. Standalone because MockERC20.balanceOf is not virtual.
 contract FlakyBalanceToken {

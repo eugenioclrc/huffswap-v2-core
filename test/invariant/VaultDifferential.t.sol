@@ -91,9 +91,13 @@ contract VaultHandler is Test {
         (uint256 p0, uint256 p1) = vault.oracles(pid);
         if (p0 != uni.price0CumulativeLast()) _fail(string.concat(op, ": price0Cumulative differs"));
         if (p1 != uni.price1CumulativeLast()) _fail(string.concat(op, ": price1Cumulative differs"));
-        if (vault.balanceOf(address(0), uint256(pid)) != uni.balanceOf(address(0))) _fail(string.concat(op, ": locked liquidity differs"));
+        if (vault.balanceOf(address(0), uint256(pid)) != uni.balanceOf(address(0))) {
+            _fail(string.concat(op, ": locked liquidity differs"));
+        }
         for (uint256 i; i < 3; i++) {
-            if (vault.balanceOf(actors[i], uint256(pid)) != uni.balanceOf(actors[i])) _fail(string.concat(op, ": actor shares differ"));
+            if (vault.balanceOf(actors[i], uint256(pid)) != uni.balanceOf(actors[i])) {
+                _fail(string.concat(op, ": actor shares differ"));
+            }
         }
     }
 
@@ -119,9 +123,8 @@ contract VaultHandler is Test {
         vault.deposit(address(v0), d0);
         vault.deposit(address(v1), d1);
         vm.stopPrank();
-        (bool okV, bytes memory rV) = _vault(
-            a, abi.encodeCall(vault.addLiquidity, (address(v0), address(v1), d0, d1, 0, 0, block.timestamp))
-        );
+        (bool okV, bytes memory rV) =
+            _vault(a, abi.encodeCall(vault.addLiquidity, (address(v0), address(v1), d0, d1, 0, 0, block.timestamp)));
         _give(u0, address(uni), o0);
         _give(u1, address(uni), o1);
         (bool okU, bytes memory rU) = address(uni).call(abi.encodeWithSignature("mint(address)", a));
@@ -144,9 +147,8 @@ contract VaultHandler is Test {
         uint256 shares = vault.balanceOf(a, uint256(pid)) * bound(pct, 1, 100) / 100;
         uint256 b0 = vault.balanceOf(a, _tid(v0));
         uint256 b1 = vault.balanceOf(a, _tid(v1));
-        (bool okV,) = _vault(
-            a, abi.encodeCall(vault.removeLiquidity, (address(v0), address(v1), shares, 0, 0, block.timestamp))
-        );
+        (bool okV,) =
+            _vault(a, abi.encodeCall(vault.removeLiquidity, (address(v0), address(v1), shares, 0, 0, block.timestamp)));
         uint256 c0 = u0.balanceOf(a);
         uint256 c1 = u1.balanceOf(a);
         vm.prank(a);
@@ -193,11 +195,12 @@ contract VaultHandler is Test {
     function _uniSwap(address a, bool zeroForOne, uint256 amountIn, uint256 out) internal returns (bool ok) {
         MockERC20 tIn = zeroForOne ? u0 : u1;
         _give(tIn, address(uni), amountIn);
-        (ok,) = address(uni).call(
-            zeroForOne
-                ? abi.encodeWithSignature("swap(uint256,uint256,address,bytes)", 0, out, a, "")
-                : abi.encodeWithSignature("swap(uint256,uint256,address,bytes)", out, 0, a, "")
-        );
+        (ok,) = address(uni)
+            .call(
+                zeroForOne
+                    ? abi.encodeWithSignature("swap(uint256,uint256,address,bytes)", 0, out, a, "")
+                    : abi.encodeWithSignature("swap(uint256,uint256,address,bytes)", out, 0, a, "")
+            );
         if (!ok) deal(address(tIn), address(uni), tIn.balanceOf(address(uni)) - amountIn);
     }
 
