@@ -121,12 +121,13 @@ abstract contract VaultLedger {
         }
     }
 
-    /// @dev Pulls `amount` from msg.sender and returns what the vault actually received.
+    /// @dev Pulls `amount` from msg.sender and returns what the vault actually received, capped at `amount`.
     function _pull(address token, uint256 amount) internal returns (uint256 received) {
         uint256 before = _selfBalance(token);
         SafeTransferLib.safeTransferFrom(token, msg.sender, address(this), amount);
         received = _selfBalance(token) - before;
         if (received == 0) revert InsufficientInputAmount();
+        if (received > amount) received = amount; // the rest came from a third party and belongs to nobody
     }
 
     /// @dev Strict balanceOf(this): a failed call or short returndata reverts instead of reading as 0

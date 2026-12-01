@@ -13,6 +13,22 @@ contract FeeOnTransferToken is MockERC20 {
     }
 }
 
+/// transferFrom also delivers `extra` freshly minted tokens to the receiver, as a hook-driven third-party
+/// transfer into the vault would during the pull.
+contract ExtraInflowToken is MockERC20 {
+    uint256 public extra;
+
+    function setExtra(uint256 extra_) external {
+        extra = extra_;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
+        super.transferFrom(from, to, amount);
+        _balanceOf[to] += extra;
+        return true;
+    }
+}
+
 /// transferFrom succeeds but delivers nothing: a 100% fee.
 contract FullFeeToken is MockERC20 {
     function transferFrom(address from, address, uint256 amount) public override returns (bool) {

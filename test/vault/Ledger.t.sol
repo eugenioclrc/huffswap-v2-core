@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {MockERC20} from "forge-std/mocks/MockERC20.sol";
 
 import {VaultLedger} from "src/vault/VaultLedger.sol";
-import {FeeOnTransferToken, FlakyBalanceToken, FullFeeToken, ReentrantToken} from "./mocks.sol";
+import {ExtraInflowToken, FeeOnTransferToken, FlakyBalanceToken, FullFeeToken, ReentrantToken} from "./mocks.sol";
 
 contract LedgerHarness is VaultLedger {}
 
@@ -66,6 +66,21 @@ contract LedgerTest is Test {
         vault.deposit(address(fot), 100e18);
         assertEq(vault.balanceOf(user, uint256(uint160(address(fot)))), 99e18);
         assertEq(fot.balanceOf(address(vault)), 99e18);
+    }
+
+    /// Tokens a third party delivers during transferFrom belong to nobody: the credit never exceeds the request.
+    function test_depositCreditCappedAtRequestedAmount() public {
+        ExtraInflowToken eit = new ExtraInflowToken();
+        eit.initialize("E", "E", 18);
+        eit.setExtra(50e18);
+        _fund(eit, user, 100e18);
+        vm.expectEmit(true, true, true, true);
+        emit Transfer(user, address(0), user, uint256(uint160(address(eit))), 100e18);
+        vm.prank(user);
+        uint256 received = vault.deposit(address(eit), 100e18);
+        assertEq(received, 100e18);
+        assertEq(vault.balanceOf(user, uint256(uint160(address(eit)))), 100e18);
+        assertEq(eit.balanceOf(address(vault)), 150e18);
     }
 
     /// A failed balanceOf before the pull must not read as zero, or the depositor gets the whole vault balance.

@@ -86,8 +86,9 @@ contract HuffSwapVault is VaultLedger {
         return _add(token0, token1, amount0Desired, amount1Desired, amount0Min, amount1Min, false);
     }
 
-    /// @dev The mins apply to the optimal amounts. From the wallet, shares and reserves use what the vault
-    ///      actually received, so a fee-on-transfer token gives fewer shares and the pool never owes more than it holds.
+    /// @dev The mins apply to the optimal amounts. From the wallet, they apply again to what was actually paired
+    ///      after the pull (see _pullPaired), so a fee-on-transfer token gives fewer shares, the pool never owes
+    ///      more than it holds and no one donates the unpaired side.
     function _add(
         address token0,
         address token1,
@@ -104,8 +105,7 @@ contract HuffSwapVault is VaultLedger {
         if (amount0 < min0) revert InsufficientAmount0();
         if (amount1 < min1) revert InsufficientAmount1();
         if (fromWallet) {
-            amount0 = _pull(token0, amount0);
-            amount1 = _pull(token1, amount1);
+            (amount0, amount1) = _pullPaired(id, p, token0, token1, amount0, amount1, min0, min1);
         } else {
             _debit(msg.sender, _tokenId(token0), amount0);
             _debit(msg.sender, _tokenId(token1), amount1);
@@ -113,6 +113,38 @@ contract HuffSwapVault is VaultLedger {
         shares = _mintShares(id, p, amount0, amount1);
         _update(id, p, uint256(p.reserve0) + amount0, uint256(p.reserve1) + amount1);
         emit Mint(id, msg.sender, amount0, amount1, shares);
+    }
+
+    /// @dev Pulls both tokens, then pairs what was received (a fee-on-transfer side shrinks) and credits the
+    ///      unpaired rest of the other side to the caller's internal balance. The mins apply to the paired amounts.
+    function _pullPaired(
+        bytes32 id,
+        Pool memory p,
+        address token0,
+        address token1,
+        uint256 amount0,
+        uint256 amount1,
+        uint256 min0,
+        uint256 min1
+    ) private returns (uint256 paired0, uint256 paired1) {
+        uint256 received0 = _pull(token0, amount0);
+        uint256 received1 = _pull(token1, amount1);
+        // nothing lost to a fee (the amounts are already paired), or a first mint: nothing to re-pair
+        if ((received0 == amount0 && received1 == amount1) || totalSupply[uint256(id)] == 0) {
+            return (received0, received1);
+        }
+        (paired0, paired1) = _optimalAmounts(id, p, received0, received1);
+        if (paired0 < min0) revert InsufficientAmount0();
+        if (paired1 < min1) revert InsufficientAmount1();
+        _creditExcess(token0, received0 - paired0);
+        _creditExcess(token1, received1 - paired1);
+    }
+
+    function _creditExcess(address token, uint256 excess) private {
+        if (excess == 0) return;
+        uint256 tokenId = _tokenId(token);
+        _credit(msg.sender, tokenId, excess);
+        emit Transfer(msg.sender, address(0), msg.sender, tokenId, excess);
     }
 
     /// @dev Router V2 `_addLiquidity`: optimal amounts, rounded down.

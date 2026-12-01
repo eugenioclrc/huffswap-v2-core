@@ -362,6 +362,93 @@ contract LiquidityTest is Test {
         assertEq(fot.balanceOf(address(vault)), x == address(fot) ? uint256(s0) : uint256(s1));
     }
 
+    /// Pool of (fot, t1) seeded with 990e18 of each (1000e18 deposited into the taxed side, net 99%).
+    function _fotPool() internal returns (FeeOnTransferToken fot, address x, address y, bytes32 id) {
+        fot = new FeeOnTransferToken();
+        fot.initialize("F", "F", 18);
+        (x, y) = address(fot) < address(t1) ? (address(fot), address(t1)) : (address(t1), address(fot));
+        id = vault.poolId(x, y);
+        deal(address(fot), alice, 1000e18);
+        deal(address(t1), alice, 990e18);
+        vm.startPrank(alice);
+        fot.approve(address(vault), type(uint256).max);
+        t1.approve(address(vault), type(uint256).max);
+        vault.deposit(address(fot), 1000e18);
+        vault.deposit(address(t1), 990e18);
+        vault.addLiquidityInternal(x, y, 990e18, 990e18, 0, 0, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_walletAddFeeOnTransferCreditsUnpairedExcess() public {
+        (FeeOnTransferToken fot, address x, address y, bytes32 id) = _fotPool();
+        uint256 supply = vault.totalSupply(uint256(id));
+        deal(address(fot), bob, 100e18);
+        deal(address(t1), bob, 100e18);
+        vm.startPrank(bob);
+        fot.approve(address(vault), type(uint256).max);
+        t1.approve(address(vault), type(uint256).max);
+        // fot side arrives as 99e18, so only 99e18 of t1 is paired and 1e18 is unpaired
+        vm.expectEmit(true, true, true, true);
+        emit Transfer(bob, address(0), bob, _id(t1), 1e18);
+        (uint256 a0, uint256 a1, uint256 shares) = vault.addLiquidity(x, y, 100e18, 100e18, 0, 0, block.timestamp);
+        assertEq(a0, 99e18);
+        assertEq(a1, 99e18);
+        assertEq(shares, 99e18 * supply / 990e18);
+        (uint112 r0, uint112 r1,) = vault.pools(id);
+        assertEq(r0, 990e18 + 99e18);
+        assertEq(r1, 990e18 + 99e18);
+        assertEq(vault.balanceOf(bob, _id(t1)), 1e18);
+        assertEq(vault.balanceOf(bob, _id(fot)), 0);
+        assertEq(t1.balanceOf(bob), 0);
+        // the vault holds exactly what the pools and balances owe
+        assertEq(t1.balanceOf(address(vault)), 990e18 + 99e18 + 1e18);
+
+        // leaving costs nothing beyond rounding: wallet (redeemed) + internal t1 covers what was paid
+        vault.removeLiquidity(x, y, shares, 0, 0, block.timestamp);
+        vm.stopPrank();
+        assertGe(t1.balanceOf(bob) + vault.balanceOf(bob, _id(t1)), 100e18 - 1);
+    }
+
+    function test_walletAddMinsCheckedOnPairedAmounts() public {
+        (FeeOnTransferToken fot, address x, address y,) = _fotPool();
+        deal(address(fot), bob, 100e18);
+        deal(address(t1), bob, 100e18);
+        vm.startPrank(bob);
+        fot.approve(address(vault), type(uint256).max);
+        t1.approve(address(vault), type(uint256).max);
+        bool fotIs0 = x == address(fot);
+        // the pre-pull optimal amount is 100e18 on both sides, the paired one is 99e18
+        vm.expectRevert(
+            fotIs0 ? HuffSwapVault.InsufficientAmount0.selector : HuffSwapVault.InsufficientAmount1.selector
+        );
+        vault.addLiquidity(x, y, 100e18, 100e18, fotIs0 ? 99e18 + 1 : 0, fotIs0 ? 0 : 99e18 + 1, block.timestamp);
+        vm.expectRevert(
+            fotIs0 ? HuffSwapVault.InsufficientAmount1.selector : HuffSwapVault.InsufficientAmount0.selector
+        );
+        vault.addLiquidity(x, y, 100e18, 100e18, fotIs0 ? 0 : 99e18 + 1, fotIs0 ? 99e18 + 1 : 0, block.timestamp);
+        // the paired amount itself passes
+        vault.addLiquidity(x, y, 100e18, 100e18, 99e18, 99e18, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_walletAddNormalTokensCreditNoExcess() public {
+        _add(alice, 1000e18, 2000e18);
+        _fund(bob, t0, 30e18);
+        _fund(bob, t1, 20e18);
+        vm.recordLogs();
+        vm.prank(bob);
+        vault.addLiquidity(address(t0), address(t1), 30e18, 20e18, 0, 0, block.timestamp);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(vault.balanceOf(bob, _id(t0)), 0);
+        assertEq(vault.balanceOf(bob, _id(t1)), 0);
+        assertEq(t0.balanceOf(bob), 20e18);
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter == address(vault) && logs[i].topics[0] == Transfer.selector) {
+                assertEq(uint256(logs[i].topics[3]), sid);
+            }
+        }
+    }
+
     function test_walletAddMatchesInternalAddOnIdenticalPool() public {
         uint256[3] memory wallet;
         uint256[3] memory internal_;
