@@ -11,6 +11,7 @@ abstract contract VaultLedger {
     error InsufficientPermission();
     error InsufficientInputAmount();
     error Reentrancy();
+    error BalanceReadFailed();
 
     event Transfer(
         address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount
@@ -114,10 +115,25 @@ abstract contract VaultLedger {
 
     /// @dev Pulls `amount` from msg.sender and returns what the vault actually received.
     function _pull(address token, uint256 amount) internal returns (uint256 received) {
-        uint256 before = SafeTransferLib.balanceOf(token, address(this));
+        uint256 before = _selfBalance(token);
         SafeTransferLib.safeTransferFrom(token, msg.sender, address(this), amount);
-        received = SafeTransferLib.balanceOf(token, address(this)) - before;
+        received = _selfBalance(token) - before;
         if (received == 0) revert InsufficientInputAmount();
+    }
+
+    /// @dev Strict balanceOf(this): a failed call or short returndata reverts instead of reading as 0
+    ///      (solady's balanceOf returns 0), else a failed first read in _pull credits the whole vault
+    ///      balance. A token with no code still reverts here, so it never reaches the ledger.
+    function _selfBalance(address token) private view returns (uint256 amount) {
+        assembly ("memory-safe") {
+            mstore(0x14, address()) // Store the `account` argument.
+            mstore(0x00, 0x70a08231000000000000000000000000) // `balanceOf(address)`.
+            if iszero(and(gt(returndatasize(), 0x1f), staticcall(gas(), token, 0x10, 0x24, 0x20, 0x20))) {
+                mstore(0x00, 0x90156b69) // `BalanceReadFailed()`.
+                revert(0x1c, 0x04)
+            }
+            amount := mload(0x20)
+        }
     }
 
     function _tokenId(address token) internal pure returns (uint256) {

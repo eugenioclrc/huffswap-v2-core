@@ -13,6 +13,33 @@ contract FeeOnTransferToken is MockERC20 {
     }
 }
 
+/// Once armed, balanceOf reverts until the next transferFrom: the read before a pull fails and
+/// the read after it succeeds. Standalone because MockERC20.balanceOf is not virtual.
+contract FlakyBalanceToken {
+    mapping(address => uint256) internal _balances;
+    bool public armed;
+
+    function arm() external {
+        armed = true;
+    }
+
+    function mint(address to, uint256 amount) external {
+        _balances[to] += amount;
+    }
+
+    function balanceOf(address owner) external view returns (uint256) {
+        require(!armed, "flaky");
+        return _balances[owner];
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+        armed = false;
+        _balances[from] -= amount;
+        _balances[to] += amount;
+        return true;
+    }
+}
+
 /// Calls an arbitrary target inside transferFrom and records the outcome of that call.
 contract ReentrantToken is MockERC20 {
     address public target;

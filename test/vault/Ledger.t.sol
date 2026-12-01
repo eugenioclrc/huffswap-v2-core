@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {MockERC20} from "forge-std/mocks/MockERC20.sol";
 
 import {VaultLedger} from "src/vault/VaultLedger.sol";
-import {FeeOnTransferToken, ReentrantToken} from "./mocks.sol";
+import {FeeOnTransferToken, FlakyBalanceToken, ReentrantToken} from "./mocks.sol";
 
 contract LedgerHarness is VaultLedger {}
 
@@ -68,9 +68,23 @@ contract LedgerTest is Test {
         assertEq(fot.balanceOf(address(vault)), 99e18);
     }
 
+    /// A failed balanceOf before the pull must not read as zero, or the depositor gets the whole vault balance.
+    function test_depositFailedBalanceReadReverts() public {
+        FlakyBalanceToken flaky = new FlakyBalanceToken();
+        flaky.mint(other, 100e18);
+        flaky.mint(user, 1);
+        vm.prank(other);
+        vault.deposit(address(flaky), 100e18);
+        flaky.arm();
+        vm.prank(user);
+        vm.expectRevert(VaultLedger.BalanceReadFailed.selector);
+        vault.deposit(address(flaky), 1);
+    }
+
+    /// a token address with no code fails the strict balance read before anything moves
     function test_depositNonTokenReverts() public {
         vm.prank(user);
-        vm.expectRevert(VaultLedger.InsufficientInputAmount.selector);
+        vm.expectRevert(VaultLedger.BalanceReadFailed.selector);
         vault.deposit(makeAddr("eoa"), 1);
     }
 
