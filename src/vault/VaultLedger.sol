@@ -24,6 +24,7 @@ abstract contract VaultLedger {
     mapping(address owner => mapping(uint256 id => uint256)) public balanceOf;
     mapping(address owner => mapping(address spender => mapping(uint256 id => uint256))) public allowance;
     mapping(address owner => mapping(address spender => bool)) public isOperator;
+    /// @notice Tracked only for LP-share ids; token ids are not counted.
     mapping(uint256 id => uint256) public totalSupply;
 
     modifier nonReentrant() {

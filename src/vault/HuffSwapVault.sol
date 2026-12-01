@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.25;
+
+import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
+import {VaultLedger} from "./VaultLedger.sol";
+
+/// @title HuffSwapVault
+/// @notice Singleton: ERC-6909 internal balances (VaultLedger) plus Uniswap V2 pools as internal records.
+///         LP shares are ERC-6909 tokens with `id = uint256(poolId)`.
+contract HuffSwapVault is VaultLedger {
+    error Expired();
+    error UnsortedTokens();
+    error InsufficientLiquidityMinted();
+    error InsufficientLiquidityBurned();
+    error InsufficientAmount0();
+    error InsufficientAmount1();
+    error Overflow();
+    error PoolIdCollision();
+
+    event Mint(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares);
+    event Burn(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares);
+    event Sync(bytes32 indexed poolId, uint112 reserve0, uint112 reserve1);
+
+    struct Pool {
+        uint112 reserve0;
+        uint112 reserve1;
+        uint32 blockTimestampLast;
+    }
+
+    struct Oracle {
+        uint256 price0CumulativeLast;
+        uint256 price1CumulativeLast;
+    }
+
+    uint256 public constant MINIMUM_LIQUIDITY = 1000;
+
+    mapping(bytes32 poolId => Pool) public pools;
+    mapping(bytes32 poolId => Oracle) public oracles;
+
+    function poolId(address token0, address token1) public pure returns (bytes32 id) {
+        assembly ("memory-safe") {
+            mstore(0x00, token0)
+            mstore(0x20, token1)
+            id := keccak256(0x00, 0x40)
+        }
+    }
+
+    function addLiquidity(
+        address token0,
+        address token1,
+        uint256 amount0Desired,
+        uint256 amount1Desired,
+        uint256 amount0Min,
+        uint256 amount1Min,
+        uint256 deadline
+    ) external nonReentrant returns (uint256, uint256, uint256) {
+        if (block.timestamp > deadline) revert Expired();
+        return _add(token0, token1, amount0Desired, amount1Desired, amount0Min, amount1Min);
+    }
+
+    function _add(address token0, address token1, uint256 desired0, uint256 desired1, uint256 min0, uint256 min1)
+        private
+        returns (uint256 amount0, uint256 amount1, uint256 shares)
+    {
+        bytes32 id = _sortedPoolId(token0, token1);
+        Pool memory p = pools[id];
+        (amount0, amount1, shares) = _addAmounts(id, p, desired0, desired1);
+        if (amount0 < min0) revert InsufficientAmount0();
+        if (amount1 < min1) revert InsufficientAmount1();
+        _applyAdd(id, p, token0, token1, amount0, amount1, shares);
+    }
+
+    function _applyAdd(
+        bytes32 id,
+        Pool memory p,
+        address token0,
+        address token1,
+        uint256 amount0,
+        uint256 amount1,
+        uint256 shares
+    ) private {
+        _debit(msg.sender, _tokenId(token0), amount0);
+        _debit(msg.sender, _tokenId(token1), amount1);
+        totalSupply[uint256(id)] += shares;
+        _credit(msg.sender, uint256(id), shares);
+        emit Transfer(msg.sender, address(0), msg.sender, uint256(id), shares);
+        _update(id, p, uint256(p.reserve0) + amount0, uint256(p.reserve1) + amount1);
+        emit Mint(id, msg.sender, amount0, amount1, shares);
+    }
+
+    /// @dev Router V2 `_addLiquidity` (optimal amounts, rounded down) plus the V2 share formula.
+    ///      The first mint also locks MINIMUM_LIQUIDITY on address(0).
+    function _addAmounts(bytes32 id, Pool memory p, uint256 desired0, uint256 desired1)
+        private
+        returns (uint256 amount0, uint256 amount1, uint256 shares)
+    {
+        uint256 supply = totalSupply[uint256(id)];
+        if (supply == 0) {
+            if (uint256(id) <= type(uint160).max) revert PoolIdCollision();
+            (amount0, amount1) = (desired0, desired1);
+            shares = FixedPointMathLib.sqrt(amount0 * amount1);
+            if (shares <= MINIMUM_LIQUIDITY) revert InsufficientLiquidityMinted();
+            shares -= MINIMUM_LIQUIDITY;
+            totalSupply[uint256(id)] = MINIMUM_LIQUIDITY;
+            _credit(address(0), uint256(id), MINIMUM_LIQUIDITY);
+            emit Transfer(msg.sender, address(0), address(0), uint256(id), MINIMUM_LIQUIDITY);
+        } else {
+            uint256 amount1Optimal = desired0 * p.reserve1 / p.reserve0;
+            if (amount1Optimal <= desired1) {
+                (amount0, amount1) = (desired0, amount1Optimal);
+            } else {
+                (amount0, amount1) = (desired1 * p.reserve0 / p.reserve1, desired1);
+            }
+            shares = FixedPointMathLib.min(amount0 * supply / p.reserve0, amount1 * supply / p.reserve1);
+            if (shares == 0) revert InsufficientLiquidityMinted();
+        }
+    }
+
+    function removeLiquidity(
+        address token0,
+        address token1,
+        uint256 shares,
+        uint256 amount0Min,
+        uint256 amount1Min,
+        uint256 deadline
+    ) external nonReentrant returns (uint256 amount0, uint256 amount1) {
+        if (block.timestamp > deadline) revert Expired();
+        bytes32 id = _sortedPoolId(token0, token1);
+        Pool memory p = pools[id];
+        uint256 supply = totalSupply[uint256(id)];
+
+        amount0 = shares * p.reserve0 / supply;
+        amount1 = shares * p.reserve1 / supply;
+        if (amount0 == 0 || amount1 == 0) revert InsufficientLiquidityBurned();
+        if (amount0 < amount0Min) revert InsufficientAmount0();
+        if (amount1 < amount1Min) revert InsufficientAmount1();
+
+        _debit(msg.sender, uint256(id), shares);
+        totalSupply[uint256(id)] = supply - shares;
+        emit Transfer(msg.sender, msg.sender, address(0), uint256(id), shares);
+        _credit(msg.sender, _tokenId(token0), amount0);
+        _credit(msg.sender, _tokenId(token1), amount1);
+        _update(id, p, p.reserve0 - amount0, p.reserve1 - amount1);
+        emit Burn(id, msg.sender, amount0, amount1, shares);
+    }
+
+    function _sortedPoolId(address token0, address token1) private pure returns (bytes32) {
+        if (token0 >= token1 || token0 == address(0)) revert UnsortedTokens();
+        return poolId(token0, token1);
+    }
+
+    /// @dev Same as UniswapV2Pair._update: uint112 bounds, TWAP accumulators, packed reserves, Sync.
+    ///      `p` is the pool as it was before this operation.
+    function _update(bytes32 id, Pool memory p, uint256 balance0, uint256 balance1) internal {
+        if (balance0 > type(uint112).max || balance1 > type(uint112).max) revert Overflow();
+        uint32 blockTimestamp = uint32(block.timestamp);
+        unchecked {
+            uint32 timeElapsed = blockTimestamp - p.blockTimestampLast; // overflow is desired
+            if (timeElapsed > 0 && p.reserve0 != 0 && p.reserve1 != 0) {
+                Oracle storage o = oracles[id];
+                o.price0CumulativeLast += (uint256(p.reserve1) << 112) / p.reserve0 * timeElapsed;
+                o.price1CumulativeLast += (uint256(p.reserve0) << 112) / p.reserve1 * timeElapsed;
+            }
+        }
+        pools[id] = Pool(uint112(balance0), uint112(balance1), blockTimestamp);
+        emit Sync(id, uint112(balance0), uint112(balance1));
+    }
+}
