@@ -216,7 +216,7 @@ Events, return values, reserves, TWAP accumulators and fee math match UniswapV2P
 - **Ledger:** ERC-6909 (`balanceOf(owner, id)`, `transfer`, `transferFrom`, `approve`, `setOperator`). Token ids are `uint256(uint160(token))`. LP shares live in the same ledger with `id = uint256(poolId)`.
 - **Pools:** V2 math (0.3% fee, `MINIMUM_LIQUIDITY`, uint112 reserves, TWAP accumulators), stored as one packed slot per pool. There is no `skim`/`sync`: tokens sent straight to the vault belong to nobody.
 - **Entry points:** `deposit`/`withdraw` are optional: every action has a wallet and an internal variant, and LP shares always live in the ledger.
-  - Liquidity (router-style optimal amounts, mins and deadline): `addLiquidity` / `removeLiquidity` use the caller's wallet (tokens pulled and sent, fee-on-transfer input mints shares on what was received); `addLiquidityInternal` / `removeLiquidityInternal` use the internal balance.
+  - Liquidity (router-style optimal amounts, mins and deadline): `addLiquidity` / `removeLiquidity` use the caller's wallet (tokens pulled and sent). With a fee-on-transfer token, `addLiquidity` pairs on the received amounts, mints shares on them, and credits the unpaired rest of the other token to the caller's internal balance; the mins apply to the paired amounts. Pulls credit at most the requested amount: tokens a third party delivers during `transferFrom` belong to nobody; `addLiquidityInternal` / `removeLiquidityInternal` use the internal balance.
   - Swaps: `swapExactIn` (wallet to wallet), `swapInternal` (internal to internal), `swapToInternal` (pulls the input, credits the output to the internal balance) and `swapFromInternal` (debits the internal balance, pushes the output to `to`).
 - **Events:** `Transfer` (ERC-6909) only for `deposit`, `withdraw`, `transfer`, `transferFrom` and LP share mint/burn. Balance moves between a user and a pool (add, remove, swap) are carried by `Mint`, `Burn` and `Swap` instead, which saves two logs per swap. An indexer must read those too.
 
@@ -226,14 +226,14 @@ Gas, measured in `test/vault/Vault.gas.t.sol` (same bot, same pools):
 | --- | --- | --- | --- |
 | 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | **44,423** |
 | 2 hops, internal balances | 103,283 | 128,933 | **70,576** |
-| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,811 |
-| 2 hops, pull and push | 103,283 | 128,933 | 97,964 |
-| 1 hop, wallet in, internal out (`swapToInternal`) | | | 60,385 |
+| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,837 |
+| 2 hops, pull and push | 103,283 | 128,933 | 97,990 |
+| 1 hop, wallet in, internal out (`swapToInternal`) | | | 60,411 |
 | 1 hop, internal in, wallet out (`swapFromInternal`) | | | 55,827 |
-| 2 hops, `swapToInternal` / `swapFromInternal` | | | 86,538 / 81,980 |
-| `addLiquidity` (wallet) / `addLiquidityInternal` | | | 77,797 / 45,770 |
+| 2 hops, `swapToInternal` / `swapFromInternal` | | | 86,564 / 81,980 |
+| `addLiquidity` (wallet) / `addLiquidityInternal` | | | 78,056 / 45,770 |
 | `removeLiquidity` (wallet) / `removeLiquidityInternal` | | | 66,113 / 44,138 |
-| `deposit` / `withdraw` | | | 34,440 / 29,088 |
+| `deposit` / `withdraw` | | | 34,466 / 29,088 |
 
 The vault pays off for traders who keep a balance in it (arbitrage bots: break-even after about 5 one-hop or 2 two-hop swaps) and for multi-hop routes. A single one-hop swap without a deposit costs more than the Huff pair.
 
