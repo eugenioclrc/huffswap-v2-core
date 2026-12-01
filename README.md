@@ -240,9 +240,10 @@ The vault pays off for traders who keep a balance in it (arbitrage bots: break-e
 Token support:
 
 - **Fee-on-transfer, input side:** supported. `deposit`, `addLiquidity`, `swapExactIn` and `swapToInternal` credit what the vault actually received.
-- **Fee-on-transfer, output side:** `amountOutMin` in `swapExactIn` bounds what the vault sends, not what `to` receives (same as UniswapV2's plain router functions). Include the output token's fee in `amountOutMin`.
+- **Fee-on-transfer, output side:** `amountOutMin` in `swapExactIn`, `swapFromInternal` and wallet `removeLiquidity` (every function that pushes tokens) bounds what the vault sends, not what the receiver gets (same as UniswapV2's plain router functions). Include the output token's fee in the minimum.
 - **Not supported:** rebasing and reflection tokens, and tokens that charge the sender on top of the amount. The ledger never syncs with the real balance, so these break the solvency rule `balanceOf(vault) >= Σ balances + Σ reserves`.
 - **balanceOf must succeed:** a failed or short `balanceOf` reverts the pull instead of reading as zero.
+- **Dust input:** a wallet `addLiquidity` with zero or dust input reverts `InsufficientInputAmount` (nothing was received), while `addLiquidityInternal` reverts `InsufficientLiquidityMinted`.
 - **Receivers:** `transfer`/`transferFrom` to `address(0)` or the vault revert, and so does `swapExactIn` / `swapFromInternal` with `to` set to the vault.
 
 Tests: `test/vault/` (unit), `test/invariant/VaultDifferential.t.sol` (vault pool vs UniswapV2Pair on every action, plus solvency and share-supply invariants).
