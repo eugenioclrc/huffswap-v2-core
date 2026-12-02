@@ -63,8 +63,9 @@
 //   9. the output side: _CREDIT's Panic(0x11), or ERC20_TRANSFER's TransferFailed() = 0x90b8ec18
 //
 // Dirty bits. Every path element is read with a dirty-bits check (empty revert, like Solidity's decoder on
-// access) before it can reach a hash: a token with bit 160 or above set could make keccak(token0 . token1)
-// equal the preimage of a balance slot (owner | BALANCE_TAG . id) and the hop would overwrite that balance.
+// access) before it can reach a hash: with a token that has bit 160 or above set, the pool id preimage
+// (token0 . token1) could equal a balance slot's preimage (owner | BALANCE_TAG . id), and the hop would
+// overwrite that balance.
 // path[0] is checked before the debit or pull, path[i + 1] before hop i runs: the reference's order.
 
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
@@ -210,7 +211,9 @@ fn _SWAP_UPDATE(id, packed, balance0, balance1) -> () {
 }
 
 /// A hop with tokenIn < tokenOut (zeroForOne): the pool is (tokenIn, tokenOut) and reserve0 is the input side.
-/// Called by HOP_BY_DIRECTION (template.huff). Returns the hop's output, in [1, reserve1).
+/// Reads the pool word at slot id; writes it, the oracles and the logs through _SWAP_UPDATE and _EMIT_SWAP.
+/// Reverts come from _QUOTE and _SWAP_UPDATE. Called by HOP_BY_DIRECTION (template.huff). Returns the hop's
+/// output, in [1, reserve1).
 fn _HOP_01(tokenIn, tokenOut, amountIn) -> (amountOut) {
     id = _POOL_ID(tokenIn, tokenOut)
     packed = sload(id)
@@ -224,7 +227,8 @@ fn _HOP_01(tokenIn, tokenOut, amountIn) -> (amountOut) {
 /// A hop with tokenIn >= tokenOut: the pool is (tokenOut, tokenIn) and reserve1 is the input side. Equal tokens
 /// land here too, on the pool (token, token), which no liquidity function can create (they require
 /// token0 < token1), so it reverts InsufficientLiquidity() like the reference.
-/// Called by HOP_BY_DIRECTION (template.huff). Returns the hop's output, in [1, reserve0).
+/// Same storage and reverts as _HOP_01. Called by HOP_BY_DIRECTION (template.huff). Returns the hop's output,
+/// in [1, reserve0).
 fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
     id = _POOL_ID(tokenOut, tokenIn)
     packed = sload(id)
@@ -263,7 +267,7 @@ fn _HOP_NEXT(amountIn, tokenIn, pos) -> (tokenIn, tokenOut, amountIn, tokenOut, 
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Entry points (dispatched from src/Vault.huff)
+// Entry points (dispatched from src/Vault.huff) and their shared tail
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The reference's _route: runs the hops along the path (HOPS, template.huff) from amountIn and returns the last
@@ -284,6 +288,7 @@ fn _FINISH(amountOut) -> () {
 /// swapInternal(address[] path, uint256 amountIn, uint256 amountOutMin, uint256 deadline) returns (amountOut)
 /// Debits amountIn of path[0] from the caller's internal balance, swaps along the path and credits the output
 /// of the last token to the caller's internal balance. The arbitrage hot path: the dispatcher tests it first.
+/// Reverts: steps 1-3 and 5-9 of the header's revert order (no receiver to check).
 fn SWAP_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     // the dispatcher sends swapInternal here before any callvalue check: nonpayable is tested with the decoder
@@ -303,6 +308,7 @@ fn SWAP_INTERNAL() -> () {
 /// swapToInternal(address[] path, uint256 amountIn, uint256 amountOutMin, uint256 deadline) returns (amountOut)
 /// Pulls amountIn of path[0] from the caller's wallet, swaps what arrived (fee-on-transfer tokens swap less) and
 /// credits the output to the caller's internal balance.
+/// Reverts: steps 1-3 and 5-9 of the header's revert order (no receiver to check).
 fn SWAP_TO_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     lastPos = _DECODE_PATH(firstPos, lt(calldatasize(), 0x84))
@@ -318,6 +324,7 @@ fn SWAP_TO_INTERNAL() -> () {
 /// swapExactIn(address[] path, uint256 amountIn, uint256 amountOutMin, address to, uint256 deadline)
 /// returns (amountOut)
 /// Pulls amountIn of path[0] from the caller's wallet, swaps what arrived and transfers the output token to `to`.
+/// Reverts: every step of the header's revert order.
 fn SWAP_EXACT_IN() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     receiver = calldataload(0x64)
@@ -336,6 +343,7 @@ fn SWAP_EXACT_IN() -> () {
 /// swapFromInternal(address[] path, uint256 amountIn, uint256 amountOutMin, address to, uint256 deadline)
 /// returns (amountOut)
 /// Debits amountIn of path[0] from the caller's internal balance, swaps and transfers the output token to `to`.
+/// Reverts: every step of the header's revert order.
 fn SWAP_FROM_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     receiver = calldataload(0x64)
