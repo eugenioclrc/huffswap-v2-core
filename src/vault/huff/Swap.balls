@@ -297,7 +297,7 @@ fn SWAP_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     // the dispatcher skips the callvalue check for swapInternal: nonpayable is tested here, with the decoder
     lastPos = _DECODE_PATH(firstPos, or(callvalue(), lt(calldatasize(), 0x84)))
-    // no external call: the lock is only checked (see CHECK_UNLOCKED), never set, so there is nothing to clear
+    // no external call: the lock is checked but never held (see CHECK_UNLOCKED), so there is nothing to clear
     CHECK_UNLOCKED()
     _CHECK_DEADLINE_AND_PATH(calldataload(0x64), firstPos, lastPos)
     amountIn = calldataload(0x24)

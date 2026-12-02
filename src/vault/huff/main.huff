@@ -145,15 +145,20 @@
 
 /// Reentrancy guard of a function that makes no external call (transfer, transferFrom, approve, setOperator,
 /// addLiquidityInternal, removeLiquidityInternal, swapInternal): nothing can re-enter it while it runs, so it
-/// only refuses to start inside another locked call (Reentrancy() = 0xab143c06, like LOCK). Setting and
-/// clearing the transient lock around it would be invisible: no other code runs in between, and the slot ends
-/// at 0 either way. Functions that call a token use LOCK / UNLOCK (src/libraries/ReentrancyGuard.huff).
-/// Stack: [] -> []. Reads the transient LOCKED_SLOT.
+/// refuses to start inside another locked call (Reentrancy() = 0xab143c06, like LOCK) and never holds the lock.
+/// Setting and clearing the transient lock around it would be invisible: no other code runs in between, and the
+/// slot ends at 0 either way. The write of 0 back is not for the value: the reference's nonReentrant always
+/// executes a TSTORE here, and TSTORE in a STATICCALL frame is an exceptional halt (empty returndata, all gas
+/// consumed). Without the write, a static call would run on and revert later with a custom error instead of
+/// halting where the reference halts. It costs 100 gas. Functions that call a token use LOCK / UNLOCK
+/// (src/libraries/ReentrancyGuard.huff).
+/// Stack: [] -> []. Reads the transient LOCKED_SLOT and writes 0 back to it.
 #define macro CHECK_UNLOCKED() = takes(0) returns(0) {
     [LOCKED_SLOT] tload iszero ok jumpi
     0xab143c06 0x00 mstore // `Reentrancy()`.
     0x04 0x1c revert
     ok:
+    0x00 [LOCKED_SLOT] tstore // halts in a static frame, like the reference
 }
 
 // ---- Ledger
@@ -299,7 +304,6 @@
     pop pop pop
     done:
 }
-
 
 // balls-insert-start
 #define macro ALLOWANCE_SLOT() = takes(3) returns(1) {

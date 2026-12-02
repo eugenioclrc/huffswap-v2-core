@@ -119,7 +119,7 @@ fn ADD_LIQUIDITY_INTERNAL() -> () {
     token1 = calldataload(0x24)
     // the decoder's checks as one empty revert: short calldata, dirty addresses
     REVERT_EMPTY_IF(or(lt(calldatasize(), 0xe4), shr(0xa0, or(token0, token1))))
-    // no external call: the lock is only checked (see CHECK_UNLOCKED)
+    // no external call: the lock is checked but never held (see CHECK_UNLOCKED)
     CHECK_UNLOCKED()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xc4))))
     _ADD_PREPARE(token0, token1, calldataload(0x44), calldataload(0x64))
@@ -156,7 +156,7 @@ fn REMOVE_LIQUIDITY_INTERNAL() -> () {
     token1 = calldataload(0x24)
     // the decoder's checks as one empty revert: short calldata, dirty addresses
     REVERT_EMPTY_IF(or(lt(calldatasize(), 0xc4), shr(0xa0, or(token0, token1))))
-    // no external call: the lock is only checked (see CHECK_UNLOCKED)
+    // no external call: the lock is checked but never held (see CHECK_UNLOCKED)
     CHECK_UNLOCKED()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xa4))))
     _REMOVE(token0, token1, calldataload(0x44), calldataload(0x64), calldataload(0x84))
