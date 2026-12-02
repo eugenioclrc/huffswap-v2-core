@@ -248,6 +248,76 @@ Token support:
 
 Tests: `test/vault/` (unit), `test/invariant/VaultDifferential.t.sol` (vault pool vs UniswapV2Pair on every action, plus solvency and share-supply invariants).
 
+### Huff port
+
+The vault is also ported to Huff. `src/Vault.huff` is the entry point (the dispatcher) and `src/vault/huff/` holds the rest: the logic is written in BALLS (`*.balls`), and `./build.sh` compiles each source to the `.huff` next to it and assembles them, with the hand-written macros of `template.huff` (branches, checks, the hop loop), into `main.huff`. Don't edit the generated files.
+
+`src/vault/*.sol` stays the reference. The port has the same ABI, events (topics and data), errors, return data and revert data, and the tests hold it to that:
+
+- Every vault suite (ledger, liquidity, swaps, the differential against `UniswapV2Pair`, the gas test) runs on both implementations through a `_deployVault()` seam; its `*Huff` subclass deploys `src/Vault.huff`.
+- `test/vault/Huff*.t.sol` sends the same call to both vaults and compares success, return or revert data and the vault's logs, including malformed calldata, dirty addresses, panics and reentrancy.
+- `test/invariant/VaultEquivalence.t.sol` applies the same random actions to both and compares results, logs and every view after each step.
+
+**Storage layout.** A pool lives at slot `poolId`, its price accumulators at `poolId + 1` and `poolId + 2`, and its LP supply at `poolId + 3`. Balances, allowances and operators are keccak slots with a tag in the first word (see the header of `template.huff`). Using `poolId` as the slot saves a keccak per hop, but `pools`, `oracles` and `totalSupply` read those raw slots: for an id that is not a pool they can return a word of another kind (someone's balance, for example) where the Solidity vault returns 0. For any real token pair, created or not, `pools(poolId(a, b))`, `oracles(poolId(a, b))` and `totalSupply(poolId(a, b))` are exact, so `totalSupply(poolId(token0, token1)) == 0` is a valid "no pool yet" test; don't pass ids from anywhere else. No function that writes takes a raw id.
+
+**Build.** `./build.sh` regenerates the vault along with the pair. With BALLS 0.0.4 it also rewrites `pair.bytecode`, `src/ERC1363/ApproveAndCall.huff`, `src/ERC1363/main.huff` and `src/Factory.sol` (last generated with 0.0.3). Don't commit those four:
+
+```bash
+git checkout -- pair.bytecode src/ERC1363/ApproveAndCall.huff src/ERC1363/main.huff src/Factory.sol
+```
+
+**Gas.** `forge test --mt test_gasEveryFunction -vv` prints one row per function for each implementation (`VaultGasTest` is the Solidity vault, `VaultGasTestHuff` the Huff one). The same bot makes every call on the same pools, and each row replays the same state from a snapshot, so every row starts cold: the vault, the tokens and every slot are touched for the first time in the transaction. Swaps and liquidity changes run 12 seconds after the pool's last update, so they pay the TWAP write, unless the row says "same block". Figures are the `CALL` into the vault, without the 21,000 base cost or calldata. Swaps go from token A to token B (`zeroForOne`); the other direction costs 10 gas more per hop in the Huff vault (one jump).
+
+| Function | Solidity | Huff | Saved | % |
+|---|---:|---:|---:|---:|
+| `swapInternal`, 1 hop | 42,189 | 33,049 | 9,140 | 21.7% |
+| `swapInternal`, 2 hops | 67,788 | 52,809 | 14,979 | 22.1% |
+| `swapInternal`, 1 hop, same block (no TWAP write) | 31,817 | 22,941 | 8,876 | 27.9% |
+| `swapInternal`, 2 hops, same block | 47,044 | 32,593 | 14,451 | 30.7% |
+| `swapExactIn`, 1 hop | 69,454 | 60,718 | 8,736 | 12.6% |
+| `swapExactIn`, 2 hops | 95,053 | 80,478 | 14,575 | 15.3% |
+| `swapToInternal`, 1 hop | 58,177 | 49,378 | 8,799 | 15.1% |
+| `swapToInternal`, 2 hops | 83,776 | 69,138 | 14,638 | 17.5% |
+| `swapFromInternal`, 1 hop | 53,444 | 44,674 | 8,770 | 16.4% |
+| `swapFromInternal`, 2 hops | 79,043 | 64,434 | 14,609 | 18.5% |
+| `addLiquidity` | 86,562 | 78,087 | 8,475 | 9.8% |
+| `addLiquidityInternal` | 54,286 | 45,719 | 8,567 | 15.8% |
+| `removeLiquidity` | 74,888 | 68,291 | 6,597 | 8.8% |
+| `removeLiquidityInternal` | 52,923 | 45,490 | 7,433 | 14.0% |
+| `deposit` | 33,777 | 31,822 | 1,955 | 5.8% |
+| `withdraw` | 28,562 | 27,055 | 1,507 | 5.3% |
+| `transfer` | 17,918 | 15,602 | 2,316 | 12.9% |
+| `transferFrom` (spends an allowance) | 26,324 | 22,993 | 3,331 | 12.7% |
+| `approve` (new allowance) | 28,890 | 27,264 | 1,626 | 5.6% |
+| `setOperator` (new operator) | 28,399 | 26,877 | 1,522 | 5.4% |
+| Runtime bytecode (bytes) | 15,647 | 12,851 | 2,796 | 17.9% |
+
+<details>
+<summary>View functions</summary>
+
+| Function | Solidity | Huff | Saved | % |
+|---|---:|---:|---:|---:|
+| `balanceOf` | 5,677 | 4,964 | 713 | 12.6% |
+| `allowance` | 6,063 | 4,991 | 1,072 | 17.7% |
+| `isOperator` | 5,872 | 4,970 | 902 | 15.4% |
+| `totalSupply` | 5,418 | 4,885 | 533 | 9.8% |
+| `pools` | 6,143 | 4,927 | 1,216 | 19.8% |
+| `oracles` | 7,687 | 7,003 | 684 | 8.9% |
+| `poolId` | 3,653 | 2,864 | 789 | 21.6% |
+| `supportsInterface` | 3,309 | 2,812 | 497 | 15.0% |
+| `MINIMUM_LIQUIDITY` | 2,967 | 2,751 | 216 | 7.3% |
+
+</details>
+
+Against the pairs, through the bot's Solidity helpers (as in the table above, so these figures include the bot's call overhead):
+
+| Scenario | Huff pair | UniswapV2 | Vault (Solidity) | Vault (Huff) | Huff vault vs Huff pair | Huff vault vs UniswapV2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | 44,423 | **35,283** | 24,812 (41.3%) | 37,637 (51.6%) |
+| 2 hops, internal balances | 103,283 | 128,933 | 70,576 | **55,597** | 47,686 (46.2%) | 73,336 (56.9%) |
+| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,837 | **63,101** | -3,006 (-5.0%) | 9,819 (13.5%) |
+| 2 hops, pull and push | 103,283 | 128,933 | 97,990 | **83,415** | 19,868 (19.2%) | 45,518 (35.3%) |
+
 ## Project layout
 
 ```
@@ -262,7 +332,9 @@ src/
   libraries/       SafeERC20, SafeMath, reentrancy guard, errors, hashing
   interfaces/      Solidity interfaces
   mocks/           Huff mocks used by tests
-  vault/           Experimental singleton vault (Solidity), see "Vault (experimental)"
+  vault/           Experimental singleton vault: the Solidity reference and its Huff port
+                   (vault/huff/), see "Vault (experimental)"
+  Vault.huff       Huff vault entrypoint and dispatcher
 test/
   LP.*.t.sol       Pair unit tests (mint, burn, swap, update, flash loans)
   LP.parity.t.sol  Behavior parity with UniswapV2Pair
