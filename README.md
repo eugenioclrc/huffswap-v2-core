@@ -32,9 +32,9 @@ Most of the pair and its LP token are written in [BALLS](https://github.com/euge
 
 Measured against `UniswapV2Pair` from the same state (details in [Benchmarks](#benchmarks)):
 
-- `swap` is 15.3% to 18.1% cheaper, depending on whether it is the first swap in the block.
-- `mint` is 23.7% cheaper and `burn` is 21.5% cheaper.
-- Deploying a pair costs 1,652,897 gas instead of 2,657,678 (create + initialize), which is 37.8% less.
+- `swap` is 15.8% to 18.8% cheaper, depending on whether it is the first swap in the block.
+- `mint` is 23.8% cheaper and `burn` is 21.9% cheaper.
+- Deploying a pair costs 1,651,225 gas instead of 2,656,658 (create + initialize), which is 37.8% less.
 - Runtime bytecode is 7,428 bytes instead of 11,293 (34.2% smaller).
 - Pair addresses follow `UniswapV2Library.pairFor`, so the UniswapV2 periphery works with a new `INIT_CODE_HASH` (except the `permit` functions).
 - The LP token also implements ERC1363 and ERC165.
@@ -62,23 +62,25 @@ forge test --mc ComparisonGasTest -vvvv   # prints uni:<op> and huff:<op>
 
 Both pairs start from the same state (same reserves, history and protocol fee on). Each measurement runs in its own test so storage starts cold, and the router flow is reproduced: tokens are transferred to the pair in the same transaction before `swap`/`mint`/`burn`. Figures include the cold `CALL` into the pair but not the 21,000 base cost or calldata.
 
+Compiler settings: every Solidity contract in these measurements (`src/Factory.sol`, the mock ERC20 tokens, the test contracts and the factory stand-ins) is built with solc 0.8.25, the optimizer on and 1,000,000 runs (`foundry.toml`). The pairs themselves don't depend on that (one is Huff, the other a prebuilt artifact), but each figure includes the token calls and the test contract's call overhead, which do.
+
 ### vs UniswapV2
 
 The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs), with a factory stub that serves `feeTo()` from storage.
 
 | Function | UniswapV2 | HuffSwap | Saved | % |
 |---|---:|---:|---:|---:|
-| `swap` (first in the block) | 83,678 | 70,853 | 12,825 | 15.3% |
-| `swap` (later in the same block) | 68,753 | 56,276 | 12,477 | 18.1% |
-| `swap` with callback (flash swap) | 88,890 | 75,741 | 13,149 | 14.8% |
-| `mint` (add liquidity) | 152,030 | 115,980 | 36,050 | 23.7% |
-| `burn` (remove liquidity) | 178,089 | 139,754 | 38,335 | 21.5% |
-| `sync` | 62,440 | 52,085 | 10,355 | 16.6% |
-| `skim` | 87,201 | 75,812 | 11,389 | 13.1% |
-| `transfer` | 57,095 | 56,340 | 755 | 1.3% |
-| `transferFrom` | 60,857 | 59,661 | 1,196 | 2.0% |
-| `approve` | 51,697 | 51,355 | 342 | 0.7% |
-| Deploy a pair (create + initialize) | 2,657,678 | 1,652,897 | 1,004,781 | 37.8% |
+| `swap` (first in the block) | 81,405 | 68,580 | 12,825 | 15.8% |
+| `swap` (later in the same block) | 66,480 | 54,003 | 12,477 | 18.8% |
+| `swap` with callback (flash swap) | 84,499 | 71,350 | 13,149 | 15.6% |
+| `mint` (add liquidity) | 150,816 | 114,972 | 35,844 | 23.8% |
+| `burn` (remove liquidity) | 174,371 | 136,242 | 38,129 | 21.9% |
+| `sync` | 61,802 | 51,447 | 10,355 | 16.8% |
+| `skim` | 84,626 | 73,237 | 11,389 | 13.5% |
+| `transfer` | 56,543 | 55,788 | 755 | 1.3% |
+| `transferFrom` | 60,147 | 58,951 | 1,196 | 2.0% |
+| `approve` | 51,145 | 50,803 | 342 | 0.7% |
+| Deploy a pair (create + initialize) | 2,656,658 | 1,651,225 | 1,005,433 | 37.8% |
 | Runtime bytecode (bytes) | 11,293 | 7,428 | 3,865 | 34.2% |
 
 <details>
@@ -86,17 +88,17 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 
 | Function | UniswapV2 | HuffSwap | Saved | % |
 |---|---:|---:|---:|---:|
-| `getReserves` | 5,933 | 5,731 | 202 | 3.4% |
-| `balanceOf` | 7,879 | 7,650 | 229 | 2.9% |
-| `allowance` | 10,274 | 10,005 | 269 | 2.6% |
-| `totalSupply` | 5,455 | 5,309 | 146 | 2.7% |
-| `kLast` | 5,455 | 5,309 | 146 | 2.7% |
-| `price0CumulativeLast` | 5,454 | 5,309 | 145 | 2.7% |
-| `token0` / `token1` | 5,496 | 3,278 | 2,218 | 40.4% |
-| `factory` | 5,517 | 3,278 | 2,239 | 40.6% |
-| `name` / `symbol` | 4,281 | 3,774 | 507 | 11.8% |
-| `decimals` | 3,370 | 3,215 | 155 | 4.6% |
-| `MINIMUM_LIQUIDITY` | 3,310 | 3,209 | 101 | 3.1% |
+| `getReserves` | 5,634 | 5,432 | 202 | 3.6% |
+| `balanceOf` | 7,509 | 7,280 | 229 | 3.0% |
+| `allowance` | 9,746 | 9,477 | 269 | 2.8% |
+| `totalSupply` | 5,296 | 5,150 | 146 | 2.8% |
+| `kLast` | 5,296 | 5,150 | 146 | 2.8% |
+| `price0CumulativeLast` | 5,295 | 5,150 | 145 | 2.7% |
+| `token0` / `token1` | 5,352 | 3,134 | 2,218 | 41.4% |
+| `factory` | 5,373 | 3,134 | 2,239 | 41.7% |
+| `name` / `symbol` | 3,962 | 3,455 | 507 | 12.8% |
+| `decimals` | 3,239 | 3,084 | 155 | 4.8% |
+| `MINIMUM_LIQUIDITY` | 3,151 | 3,050 | 101 | 3.2% |
 
 </details>
 
@@ -104,7 +106,7 @@ The reference is `test/UniswapV2Pair.json` (solc 0.5.16, optimizer 999,999 runs)
 
 | What | Cost |
 |---|---:|
-| `factory.createPair` (`test/Factory.gas.t.sol`) | 1,622,664 gas |
+| `factory.createPair` (`test/Factory.gas.t.sol`) | 1,620,238 gas |
 | `./build.sh` with no source changes | 0.8 s |
 | `FORCE=1 ./build.sh` (full rebuild) | ~7 s |
 
@@ -220,22 +222,31 @@ Events, return values, reserves, TWAP accumulators and fee math match UniswapV2P
   - Swaps: `swapExactIn` (wallet to wallet), `swapInternal` (internal to internal), `swapToInternal` (pulls the input, credits the output to the internal balance) and `swapFromInternal` (debits the internal balance, pushes the output to `to`).
 - **Events:** `Transfer` (ERC-6909) only for `deposit`, `withdraw`, `transfer`, `transferFrom` and LP share mint/burn. Balance moves between a user and a pool (add, remove, swap) are carried by `Mint`, `Burn` and `Swap` instead, which saves two logs per swap. An indexer must read those too.
 
-Gas, measured in `test/vault/Vault.gas.t.sol` (same bot, same pools):
+Gas, measured in `test/vault/Vault.gas.t.sol` (same bot, same pools). The vault, the bot and the mock tokens are built with solc 0.8.25, the optimizer on and 1,000,000 runs:
 
 | Scenario | Huff pair | UniswapV2 | Vault |
 | --- | --- | --- | --- |
-| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | **44,423** |
-| 2 hops, internal balances | 103,283 | 128,933 | **70,576** |
-| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,837 |
-| 2 hops, pull and push | 103,283 | 128,933 | 97,990 |
-| 1 hop, wallet in, internal out (`swapToInternal`) | | | 60,411 |
-| 1 hop, internal in, wallet out (`swapFromInternal`) | | | 55,827 |
-| 2 hops, `swapToInternal` / `swapFromInternal` | | | 86,564 / 81,980 |
-| `addLiquidity` (wallet) / `addLiquidityInternal` | | | 78,056 / 45,770 |
-| `removeLiquidity` (wallet) / `removeLiquidityInternal` | | | 66,113 / 44,138 |
-| `deposit` / `withdraw` | | | 34,466 / 29,088 |
+| 1 hop, internal balances (`swapInternal`) | 56,491 | 69,316 | **38,027** |
+| 2 hops, internal balances | 97,182 | 122,832 | **60,297** |
+| 1 hop, pull and push (`swapExactIn`) | 56,491 | 69,316 | 62,768 |
+| 2 hops, pull and push | 97,182 | 122,832 | 85,038 |
+| 1 hop, wallet in, internal out (`swapToInternal`) | | | 52,287 |
+| 1 hop, internal in, wallet out (`swapFromInternal`) | | | 48,419 |
+| 2 hops, `swapToInternal` / `swapFromInternal` | | | 74,557 / 70,689 |
+| `addLiquidity` (wallet) / `addLiquidityInternal` | | | 68,343 / 39,496 |
+| `removeLiquidity` (wallet) / `removeLiquidityInternal` | | | 59,147 / 38,511 |
+| `deposit` / `withdraw` | | | 31,197 / 27,123 |
 
-The vault pays off for traders who keep a balance in it (arbitrage bots: break-even after about 5 one-hop or 2 two-hop swaps) and for multi-hop routes. A single one-hop swap without a deposit costs more than the Huff pair.
+The same test built with via-IR (`FOUNDRY_PROFILE=ir forge test --mp test/vault/Vault.gas.t.sol -vv`, same runs). That build compiles the bot and the mock tokens with via-IR too, so the pair figures change as well; compare within this table, not across the two:
+
+| Scenario | Huff pair | UniswapV2 | Vault |
+| --- | --- | --- | --- |
+| 1 hop, internal balances (`swapInternal`) | 55,948 | 68,773 | **36,819** |
+| 2 hops, internal balances | 96,199 | 121,849 | **58,445** |
+| 1 hop, pull and push (`swapExactIn`) | 55,948 | 68,773 | 61,091 |
+| 2 hops, pull and push | 96,199 | 121,849 | 82,717 |
+
+The vault pays off for traders who keep a balance in it (arbitrage bots: break-even after about 4 one-hop or 2 two-hop swaps) and for multi-hop routes. A single one-hop swap without a deposit costs more than the Huff pair.
 
 Token support:
 
