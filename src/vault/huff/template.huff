@@ -73,6 +73,17 @@
         pop pop
 }
 
+/// One hop in the pool's direction (_HOP_01 when tokenIn < tokenOut, else _HOP_10), so neither side needs a
+/// select per value: [amountIn, tokenOut, tokenIn, zeroForOne] -> [amountOut]
+#define macro HOP_BY_DIRECTION() = takes(4) returns(1) {
+    zeroForOne jumpi
+    _HOP_10()
+    done jump
+    zeroForOne:
+    _HOP_01()
+    done:
+}
+
 /// Accumulates the price oracles of a swapped pool when cond (time passed and both old reserves are set):
 /// [reserve1, reserve0, id, elapsed, cond]
 #define macro SWAP_TWAP_IF() = takes(5) returns(0) {

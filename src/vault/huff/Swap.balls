@@ -6,7 +6,7 @@ extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)
 extern HOPS() stack(3, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern SWAP_TWAP_IF() stack(5, 0) writes(CONTROL_FLOW, STORAGE)
-extern TERNARY() stack(3, 1)
+extern HOP_BY_DIRECTION() stack(4, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
 extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)
 extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
@@ -84,11 +84,11 @@ fn _STORE_POOL(id, balance0, balance1) -> () {
 }
 
 /// Swap(id, caller, amount0In, amount1In, amount0Out, amount1Out)
-fn _EMIT_SWAP(zeroForOne, id, amountIn, amountOut) -> () {
-    mstore(0x00, TERNARY(amountIn, zeroForOne, 0x00))
-    mstore(0x20, TERNARY(0x00, zeroForOne, amountIn))
-    mstore(0x40, TERNARY(0x00, zeroForOne, amountOut))
-    mstore(0x60, TERNARY(amountOut, zeroForOne, 0x00))
+fn _EMIT_SWAP(amount0In, amount1In, amount0Out, amount1Out, id) -> () {
+    mstore(0x00, amount0In)
+    mstore(0x20, amount1In)
+    mstore(0x40, amount0Out)
+    mstore(0x60, amount1Out)
     log3(0x00, 0x80, SWAP_EVENT, id, caller())
 }
 
@@ -104,23 +104,30 @@ fn _SWAP_UPDATE(id, packed, balance0, balance1) -> () {
     _STORE_POOL(id, balance0, balance1)
 }
 
-/// Prices the hop against the pool id and applies it; returns the amount out.
-fn _SWAP_POOL(zeroForOne, id, amountIn) -> (amountOut) {
+/// A hop with tokenIn < tokenOut: the pool is (tokenIn, tokenOut) and reserve0 is the input side.
+fn _HOP_01(tokenIn, tokenOut, amountIn) -> (amountOut) {
+    id = _POOL_ID(tokenIn, tokenOut)
     packed = sload(id)
     reserve0 = and(packed, MASK112)
     reserve1 = and(shr(0x70, packed), MASK112)
-    amountOut = _QUOTE(amountIn, TERNARY(reserve0, zeroForOne, reserve1), TERNARY(reserve1, zeroForOne, reserve0))
-    // the branch not taken may wrap: its value is discarded
-    _SWAP_UPDATE(
-        id,
-        packed,
-        TERNARY(add(reserve0, amountIn), zeroForOne, sub(reserve0, amountOut)),
-        TERNARY(sub(reserve1, amountOut), zeroForOne, add(reserve1, amountIn))
-    )
-    _EMIT_SWAP(zeroForOne, id, amountIn, amountOut)
+    amountOut = _QUOTE(amountIn, reserve0, reserve1)
+    _SWAP_UPDATE(id, packed, add(reserve0, amountIn), sub(reserve1, amountOut))
+    _EMIT_SWAP(amountIn, 0x00, 0x00, amountOut, id)
 }
 
-/// One hop from path[i] (at pos) to path[i + 1] with amountIn; returns the amount out.
+/// A hop with tokenIn > tokenOut: the pool is (tokenOut, tokenIn) and reserve1 is the input side.
+fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
+    id = _POOL_ID(tokenOut, tokenIn)
+    packed = sload(id)
+    reserve0 = and(packed, MASK112)
+    reserve1 = and(shr(0x70, packed), MASK112)
+    amountOut = _QUOTE(amountIn, reserve1, reserve0)
+    _SWAP_UPDATE(id, packed, sub(reserve0, amountOut), add(reserve1, amountIn))
+    _EMIT_SWAP(0x00, amountIn, amountOut, 0x00, id)
+}
+
+/// One hop from path[i] (at pos) to path[i + 1] with amountIn; returns the amount out. Equal tokens take
+/// the 1-to-0 side, whose pool (token, token) has no reserves.
 fn _SWAP_HOP(pos, amountIn) -> (amountOut) {
     tokenIn = calldataload(pos)
     tokenOut = LOAD_ADDRESS(add(pos, 0x20))
@@ -128,9 +135,7 @@ fn _SWAP_HOP(pos, amountIn) -> (amountOut) {
     REQUIRE<0x098fb561>(amountIn)
     // Overflow() = 0x35278d12
     REQUIRE<0x35278d12>(iszero(gt(amountIn, MASK112)))
-    zeroForOne = lt(tokenIn, tokenOut)
-    id = _POOL_ID(TERNARY(tokenIn, zeroForOne, tokenOut), TERNARY(tokenOut, zeroForOne, tokenIn))
-    amountOut = _SWAP_POOL(zeroForOne, id, amountIn)
+    amountOut = HOP_BY_DIRECTION(lt(tokenIn, tokenOut), tokenIn, tokenOut, amountIn)
 }
 
 fn _FINISH(amountOut) -> () {
