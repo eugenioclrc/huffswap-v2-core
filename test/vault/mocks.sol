@@ -64,6 +64,45 @@ contract FlakyBalanceToken {
     }
 }
 
+/// transfer (the vault's push side) fails while armed: a revert from the token.
+contract FailingPushToken is MockERC20 {
+    bool public failPush;
+
+    function setFailPush(bool on) external {
+        failPush = on;
+    }
+
+    function transfer(address to, uint256 amount) public override returns (bool) {
+        require(!failPush, "push failed");
+        return super.transfer(to, amount);
+    }
+}
+
+/// A token whose reported balance is scripted: balanceOf returns `reported`, and every transferFrom
+/// succeeds and sets it to `next`. Lets a test make the vault see a balance that drops during a pull,
+/// or one that jumps to 2^256 - 1.
+contract ScriptedBalanceToken {
+    uint256 public reported;
+    uint256 public next;
+
+    function script(uint256 reported_, uint256 next_) external {
+        (reported, next) = (reported_, next_);
+    }
+
+    function balanceOf(address) external view returns (uint256) {
+        return reported;
+    }
+
+    function transferFrom(address, address, uint256) external returns (bool) {
+        reported = next;
+        return true;
+    }
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return true;
+    }
+}
+
 /// Calls an arbitrary target inside transfer (the vault's push side) and records the outcome.
 contract PushReentrantToken is MockERC20 {
     address public target;

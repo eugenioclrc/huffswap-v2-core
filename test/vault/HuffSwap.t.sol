@@ -343,7 +343,9 @@ contract HuffVaultSwapTest is VaultEquivalence {
         _swap(V.FromInternal, _p(address(a), address(f)), 10e18);
         // the pull is checked against the requested amount, not the allowance
         _same(alice, _enc(V.ExactIn, p, 0, 0, carol, block.timestamp));
-        assertEq(huff.balanceOf(alice, uint256(uint160(address(f)))), sol.balanceOf(alice, uint256(uint160(address(f)))));
+        _agree();
+        _agreeToken(MockERC20(address(f)));
+        _agreePool(sol.poolId(address(f), address(a)));
     }
 
     // ---- malformed calldata
@@ -395,10 +397,9 @@ contract HuffVaultSwapTest is VaultEquivalence {
         uint256 balAlice = huff.balanceOf(alice, uint256(uint160(address(a))));
 
         uint256[] memory crafted = new uint256[](2);
-        (crafted[0], crafted[1]) = (token0Slot, lpId); // hop slot == keccak(bob | TAG . lpId) == bob's shares
+        (crafted[0], crafted[1]) = (token0Slot, lpId); // both dirty: hashed unchecked, this pair would hit bob's shares slot
         uint256[] memory craftedTail = _p(address(a), address(b));
         craftedTail[1] = lpId; // clean first element, dirty second
-        craftedTail[0] = token0Slot;
         for (uint256 i; i < 4; i++) {
             V v = V(i);
             for (uint256 k; k < 2; k++) {
@@ -406,7 +407,7 @@ contract HuffVaultSwapTest is VaultEquivalence {
                 vm.prank(alice);
                 (bool ok, bytes memory ret) = address(huff).call(data);
                 assertFalse(ok, "dirty path must revert");
-                assertEq(ret.length, 0, "with empty data");
+                assertEq(ret.length, 0, "the empty revert is what proves nothing was hashed");
                 _same(alice, data);
             }
         }

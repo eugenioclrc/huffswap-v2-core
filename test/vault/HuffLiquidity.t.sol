@@ -8,7 +8,7 @@ import {IVault} from "./IVault.sol";
 import {deployVault} from "../Deploy.sol";
 import {LiquidityTest} from "./Liquidity.t.sol";
 import {VaultEquivalence} from "./HuffVault.t.sol";
-import {FeeOnTransferToken, ExtraInflowToken} from "./mocks.sol";
+import {FeeOnTransferToken, ExtraInflowToken, FailingPushToken} from "./mocks.sol";
 
 /// The whole Liquidity suite on the Huff port.
 contract LiquidityTestHuff is LiquidityTest {
@@ -65,39 +65,43 @@ contract HuffVaultLiquidityTest is VaultEquivalence {
 
     function _addW(address who, MockERC20 a, MockERC20 b, uint256 d0, uint256 d1, uint256 m0, uint256 m1)
         internal
-        returns (bytes memory)
+        returns (bytes memory ret)
     {
-        return _same(
+        ret = _same(
             who, abi.encodeCall(IVault.addLiquidity, (address(a), address(b), d0, d1, m0, m1, block.timestamp))
         );
+        _views(a, b);
     }
 
     function _addI(address who, MockERC20 a, MockERC20 b, uint256 d0, uint256 d1, uint256 m0, uint256 m1)
         internal
-        returns (bytes memory)
+        returns (bytes memory ret)
     {
-        return _same(
+        ret = _same(
             who, abi.encodeCall(IVault.addLiquidityInternal, (address(a), address(b), d0, d1, m0, m1, block.timestamp))
         );
+        _views(a, b);
     }
 
     function _remW(address who, MockERC20 a, MockERC20 b, uint256 shares, uint256 m0, uint256 m1)
         internal
-        returns (bytes memory)
+        returns (bytes memory ret)
     {
-        return _same(
+        ret = _same(
             who, abi.encodeCall(IVault.removeLiquidity, (address(a), address(b), shares, m0, m1, block.timestamp))
         );
+        _views(a, b);
     }
 
     function _remI(address who, MockERC20 a, MockERC20 b, uint256 shares, uint256 m0, uint256 m1)
         internal
-        returns (bytes memory)
+        returns (bytes memory ret)
     {
-        return _same(
+        ret = _same(
             who,
             abi.encodeCall(IVault.removeLiquidityInternal, (address(a), address(b), shares, m0, m1, block.timestamp))
         );
+        _views(a, b);
     }
 
     /// Internal balances for both vaults (and the wallet allowance), so the internal variants can run.
@@ -132,8 +136,8 @@ contract HuffVaultLiquidityTest is VaultEquivalence {
     }
 
     function _balanceViews(MockERC20 a, MockERC20 b, bytes32 pid) internal view {
-        address[4] memory who = [alice, bob, address(0), address(this)];
-        for (uint256 i; i < 4; i++) {
+        address[6] memory who = [alice, bob, address(0), address(this), address(a), address(b)];
+        for (uint256 i; i < 6; i++) {
             assertEq(huff.balanceOf(who[i], uint256(pid)), sol.balanceOf(who[i], uint256(pid)), "shares");
             assertEq(huff.balanceOf(who[i], _id(a)), sol.balanceOf(who[i], _id(a)), "bal0");
             assertEq(huff.balanceOf(who[i], _id(b)), sol.balanceOf(who[i], _id(b)), "bal1");
@@ -320,6 +324,42 @@ contract HuffVaultLiquidityTest is VaultEquivalence {
         address eoa = makeAddr("eoa");
         (address lo, address hi) = eoa < address(t1) ? (eoa, address(t1)) : (address(t1), eoa);
         _same(alice, abi.encodeCall(IVault.addLiquidity, (lo, hi, 1004, 1000, 0, 0, block.timestamp)));
+    }
+
+    /// Both tokens of the pair take a fee on transfer.
+    function test_walletFeeOnBothTokens() public {
+        FeeOnTransferToken x = new FeeOnTransferToken();
+        FeeOnTransferToken y = new FeeOnTransferToken();
+        x.initialize("X", "X", 18);
+        y.initialize("Y", "Y", 18);
+        (MockERC20 a, MockERC20 b) = address(x) < address(y)
+            ? (MockERC20(address(x)), MockERC20(address(y)))
+            : (MockERC20(address(y)), MockERC20(address(x)));
+        _walletFunds(alice, a, b, 1000e18, 1000e18);
+        _addW(alice, a, b, 100e18, 100e18, 0, 0);
+        _addW(alice, a, b, 10e18, 10e18, 0, 0);
+        _addW(alice, a, b, 10e18, 50e18, 0, 0);
+        _addW(alice, a, b, 50e18, 10e18, 0, 0);
+        _addW(alice, a, b, 10e18, 10e18, 10e18, 0); // the pull fell short of the min
+        _remW(alice, a, b, 5e18, 0, 0);
+        _remI(alice, a, b, 5e18, 0, 0);
+    }
+
+    /// The wallet remove pushes both tokens out; a push that reverts bubbles up as TransferFailed.
+    function test_walletRemovePushFails() public {
+        FailingPushToken f = new FailingPushToken();
+        f.initialize("P", "P", 18);
+        MockERC20 n = _token();
+        (MockERC20 a, MockERC20 b) = address(f) < address(n) ? (MockERC20(address(f)), n) : (n, MockERC20(address(f)));
+        _walletFunds(alice, a, b, 1000e18, 1000e18);
+        _addW(alice, a, b, 100e18, 100e18, 0, 0);
+        f.setFailPush(true);
+        bytes memory ret = _same(alice, abi.encodeCall(IVault.removeLiquidity, (address(a), address(b), 5e18, 0, 0, block.timestamp)));
+        assertEq(bytes4(ret), bytes4(0x90b8ec18)); // TransferFailed()
+        _remI(alice, a, b, 5e18, 0, 0); // internal credit does not push: succeeds
+        _same(alice, abi.encodeCall(IVault.withdraw, (address(f), 1e18)));
+        f.setFailPush(false);
+        _remW(alice, a, b, 5e18, 0, 0);
     }
 
     // ---- remove
