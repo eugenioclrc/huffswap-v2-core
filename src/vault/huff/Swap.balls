@@ -5,13 +5,13 @@
 //   SWAP_TO_INTERNAL       swapToInternal     pulls from the wallet,          credits the internal balance
 //   SWAP_EXACT_IN          swapExactIn        pulls from the wallet,          transfers the output to `to`
 //   SWAP_FROM_INTERNAL     swapFromInternal   pays from the internal balance, transfers the output to `to`
-//   HOPS (template.huff) + the amountOutMin REQUIRE after it     _route
+//   _ROUTE: HOPS (template.huff), then the amountOutMin check     _route
 //   _HOP_01 / _HOP_10, with _POOL_ID and _QUOTE                  _swap, one fn per direction
 //   _SWAP_UPDATE, with _SWAP_TWAP and _STORE_POOL                _update, specialised for a swap
 //   _EMIT_SWAP                                                   emit Swap(...)
 //
 // How the hop loop plugs in. BALLS has no loops, so the loop over the path is the hand-written macro HOPS in
-// template.huff. It calls back into this file by name:
+// template.huff, called by _ROUTE. It calls back into this file by name:
 //   HOPS(firstPos, amountIn, lastPos) -> amountOut
 //     _HOPS_START            once: reads path[0] and path[1], checks the first hop's inputs
 //     loop:
@@ -266,6 +266,13 @@ fn _HOP_NEXT(amountIn, tokenIn, pos) -> (tokenIn, tokenOut, amountIn, tokenOut, 
 // Entry points (dispatched from src/Vault.huff)
 // ---------------------------------------------------------------------------------------------------------------
 
+/// The reference's _route: runs the hops along the path (HOPS, template.huff) from amountIn and returns the last
+/// output; InsufficientOutputAmount() = 0x42301c23 when it is below amountOutMin (calldata 0x44).
+fn _ROUTE(firstPos, amountIn, lastPos) -> (amountOut) {
+    amountOut = HOPS(firstPos, amountIn, lastPos)
+    REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
+}
+
 /// The end of a locked swap: returns amountOut (scratch 0x00..0x1f) after clearing the lock, like the
 /// nonReentrant modifier's last line.
 fn _FINISH(amountOut) -> () {
@@ -286,8 +293,7 @@ fn SWAP_INTERNAL() -> () {
     _CHECK_DEADLINE_AND_PATH(calldataload(0x64), firstPos, lastPos)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)
-    amountOut = HOPS(firstPos, amountIn, lastPos)
-    REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
+    amountOut = _ROUTE(firstPos, amountIn, lastPos)
     // the last element was checked by the last hop
     _CREDIT(caller(), calldataload(lastPos), amountOut)
     mstore(0x00, amountOut)
@@ -303,8 +309,7 @@ fn SWAP_TO_INTERNAL() -> () {
     LOCK()
     _CHECK_DEADLINE_AND_PATH(calldataload(0x64), firstPos, lastPos)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
-    amountOut = HOPS(firstPos, received, lastPos)
-    REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
+    amountOut = _ROUTE(firstPos, received, lastPos)
     // the last element was checked by the last hop
     _CREDIT(caller(), calldataload(lastPos), amountOut)
     _FINISH(amountOut)
@@ -322,8 +327,7 @@ fn SWAP_EXACT_IN() -> () {
     _CHECK_DEADLINE_AND_PATH(calldataload(0x84), firstPos, lastPos)
     _CHECK_TO(receiver)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
-    amountOut = HOPS(firstPos, received, lastPos)
-    REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
+    amountOut = _ROUTE(firstPos, received, lastPos)
     // the last element was checked by the last hop
     ERC20_TRANSFER(calldataload(lastPos), receiver, amountOut)
     _FINISH(amountOut)
@@ -342,8 +346,7 @@ fn SWAP_FROM_INTERNAL() -> () {
     _CHECK_TO(receiver)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)
-    amountOut = HOPS(firstPos, amountIn, lastPos)
-    REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
+    amountOut = _ROUTE(firstPos, amountIn, lastPos)
     // the last element was checked by the last hop
     ERC20_TRANSFER(calldataload(lastPos), receiver, amountOut)
     _FINISH(amountOut)
