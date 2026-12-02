@@ -10,7 +10,8 @@
 //
 // Used by Ledger.balls (_CREDIT, _DEBIT, APPROVE, SET_OPERATOR), Views.balls (the getters) and the
 // hand-written AUTHORIZE macro in template.huff. Ledger.balls and Views.balls declare them as externs that
-// write MEMORY, so the scheduler keeps them ordered against other memory writes. The tags are constants defined in template.huff:
+// write MEMORY, so the scheduler keeps them ordered against other memory writes.
+// The tags are constants defined in template.huff:
 //     BALANCE_TAG = 1 << 160, ALLOWANCE_TAG = 2 << 160, OPERATOR_TAG = 3 << 160
 //
 // Why the tags: three families of keccak slots in this contract hash a 64-byte preimage, a balance
@@ -25,7 +26,8 @@
 // caller(), 0 (the MINIMUM_LIQUIDITY lock in Liquidity.balls) or an address its decoder already checked.
 //
 // Calling convention (for hand-written callers such as AUTHORIZE): the first argument is on top of the
-// stack, e.g. BALANCE_SLOT takes [id, owner] and leaves [slot].
+// stack. Stack lists are written bottom to top, top on the right, as in the generated .huff:
+// BALANCE_SLOT takes [id, owner] (owner on top) and leaves [slot].
 // Scratch memory: 0x00..0x3f (BALANCE_SLOT, OPERATOR_SLOT) or 0x00..0x5f (ALLOWANCE_SLOT) are overwritten.
 // No revert, no storage access.
 

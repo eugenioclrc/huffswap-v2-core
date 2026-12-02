@@ -1,7 +1,7 @@
 // Views.balls: the read-only getters of the vault, each a whole external function (decode, read, return).
-// Mirrors the public getters of src/vault/VaultLedger.sol (balanceOf, allowance, isOperator, totalSupply,
-// supportsInterface) and src/vault/HuffSwapVault.sol (pools, oracles, poolId, MINIMUM_LIQUIDITY): same
-// selectors, same return data, same empty revert on malformed calldata.
+// Mirrors the public getters and view/pure functions of src/vault/VaultLedger.sol (balanceOf, allowance,
+// isOperator, totalSupply, supportsInterface) and src/vault/HuffSwapVault.sol (pools, oracles, poolId,
+// MINIMUM_LIQUIDITY): same selectors, same return data, same empty revert on malformed calldata.
 //
 // Relies on: the slot helpers of Slots.balls (BALANCE_SLOT, ALLOWANCE_SLOT, OPERATOR_SLOT), REVERT_EMPTY_IF
 // and the constants (MASK112, MINIMUM_LIQUIDITY, IID_*) of template.huff, and the dispatcher in
@@ -72,8 +72,8 @@ fn IS_OPERATOR() -> () {
 /// The LP share supply of pool id lives at raw slot id + 3, written by the mint and burn paths of
 /// Liquidity.balls. The add is unchecked and wraps mod 2^256 exactly like theirs, so this reads the very
 /// slot they write. A token id (below 2^160) reads 0, as in the reference, which never tracks token
-/// supplies: every slot this contract writes is a keccak output or one plus 1..3, and a keccak output
-/// below 2^160 + 3 has a chance of about 2^-96.
+/// supplies: every slot this contract writes is a keccak output k or k + 1..3 (the pool's oracle and
+/// supply slots), and a keccak output below 2^160 + 3 has a chance of about 2^-96.
 fn TOTAL_SUPPLY() -> () {
     REVERT_EMPTY_IF(lt(calldatasize(), 0x24))
     mstore(0x00, sload(add(calldataload(0x04), 0x03)))
@@ -121,7 +121,7 @@ fn POOL_ID() -> () {
 
 /// supportsInterface(bytes4 interfaceId) -> bool (selector 0x01ffc9a7).
 /// True for ERC-6909 (0x0f632fb3) and ERC-165 (0x01ffc9a7). interfaceId stays left-aligned as in calldata,
-/// and so are the IID_* constants. The two eq results are exclusive, so their or is a clean 0 or 1.
+/// and so are the IID_* constants. Each eq returns 0 or 1, so their or is already a clean bool.
 fn SUPPORTS_INTERFACE() -> () {
     interfaceId = calldataload(0x04)
     // the decoder's checks as one empty revert: short calldata, a bytes4 with dirty low bytes
