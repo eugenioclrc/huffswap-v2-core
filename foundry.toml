@@ -3,6 +3,13 @@ src = "src"
 out = "out"
 libs = ["lib"]
 evm_version = "cancun"
+# Foundry >= 1.0 defaults to optimizer = false; 1M runs because the vault is called far more often than it is deployed (UniswapV2 used 999,999)
+optimizer = true
+optimizer_runs = 1_000_000
 fs_permissions = [{ access = "read", path = "./"}]
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
 ffi = true
+
+# via-IR build, for measuring it: FOUNDRY_PROFILE=ir forge test ...
+[profile.ir]
+via_ir = true
