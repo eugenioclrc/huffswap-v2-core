@@ -1,7 +1,40 @@
-/// @title HuffSwap Vault
-/// @notice Huff port of src/vault/HuffSwapVault.sol, which stays the reference: same ABI, events, errors and
-///         revert data (test/vault/*Huff and test/invariant/VaultEquivalence.t.sol run both).
-/// @dev Storage layout (the views return the same values as the reference for every real pool and account):
+/// @title HuffSwap Vault, Huff port: map, storage layout, constants, events and the hand-written macros
+/// @notice Huff port of src/vault/HuffSwapVault.sol and src/vault/VaultLedger.sol, which stay the reference and
+///         the spec. The port is equivalent as seen from outside: same ABI, same return data, same events, and
+///         the same revert data (custom errors, Panic(0x11), and empty data where Solidity reverts without a
+///         reason: an unknown selector, callvalue on a nonpayable function, calldata its ABI decoder rejects).
+/// @dev Map of the port
+///        src/Vault.huff                  entry point: the function table and the selector dispatcher (MAIN)
+///        src/vault/huff/template.huff    this file: storage layout, constants, event topics and the Huff
+///                                        macros BALLS cannot express (branches, the hop loop, revert helpers)
+///        src/vault/huff/Slots.balls      the hashed slots of a balance, an allowance and an operator flag
+///        src/vault/huff/Ledger.balls     VaultLedger: deposit, withdraw, transfer, transferFrom, approve,
+///                                        setOperator and the shared _PULL / _CREDIT / _DEBIT / _EMIT_TRANSFER
+///        src/vault/huff/Liquidity.balls  addLiquidity(Internal), removeLiquidity(Internal), the pool update
+///        src/vault/huff/Swap.balls       swapInternal, swapExactIn, swapToInternal, swapFromInternal, one hop
+///        src/vault/huff/Views.balls      the getters, poolId, supportsInterface, MINIMUM_LIQUIDITY
+///        src/libraries/*.huff            the repo's shared macros: REQUIRE (Errors), MIN / SQRT / TERNARY
+///                                        (SafeMath), ERC20_TRANSFER (SafeERC20), LOCK / UNLOCK (ReentrancyGuard)
+///      BALLS compiles each X.balls into X.huff; build.sh then writes main.huff = this file followed by Slots,
+///      Ledger, Liquidity, Swap and Views. main.huff and the part .huff files are generated: edit the .balls
+///      sources and this file, never the output.
+///
+///      Build and test
+///        bash build.sh                          regenerates the .huff files, assembles main.huff and
+///                                               checks the dispatcher's hash (see Vault.huff)
+///        hnc -e cancun -b src/Vault.huff        the deploy bytecode (no constructor arguments)
+///        forge test                             the tests compile src/Vault.huff with hnc via ffi (test/Deploy.sol)
+///        forge test --mc VaultGasTestHuff -vv   gas of every function
+///      test/vault/Huff*.t.sol rerun the Solidity suites against the Huff build and send the same calls to both
+///      vaults, asserting the same success, return or revert data and logs; test/invariant/VaultEquivalence.t.sol
+///      does the same under random call sequences.
+///      build.sh regenerates every BALLS target in the repo, not only the vault: src/libraries, ERC165, ERC20,
+///      ERC1363 and the pair (pair.bytecode, src/Factory.sol). With a BALLS version other than the one the
+///      committed files were built with, it rewrites some of them with diffs unrelated to the vault; restore
+///      those with git checkout (for instance `git checkout -- pair.bytecode src/ERC1363 src/Factory.sol`).
+///
+///      Storage layout. It is not the reference's (Solidity mappings): only what the getters return matches,
+///      for every real pool and account (see the ponytail note below).
 ///        pool (reserve0 | reserve1 << 112 | blockTimestampLast << 224)  slot poolId
 ///        price0CumulativeLast / price1CumulativeLast                   slot poolId + 1 / poolId + 2
 ///        totalSupply[LP id]                                            slot id + 3
@@ -9,25 +42,43 @@
 ///        allowance[owner][spender][id] keccak(owner | ALLOWANCE_TAG ‖ spender ‖ id)
 ///        isOperator[owner][spender]    keccak(owner | OPERATOR_TAG  ‖ spender)
 ///      poolId = keccak(token0 ‖ token1) has the same 64-byte shape as a balance preimage; the tag in the
-///      first word keeps balanceOf[token0][uint160(token1)] from landing on that pool's slot.
+///      first word keeps balanceOf[token0][uint160(token1)] from landing on that pool's slot. Every address is
+///      checked clean (no bit above 160) before it reaches a hash, so no caller can forge a tag.
+///      Ids: a token's id is uint160(token), an LP share's id is uint256(poolId). The first mint of a pool
+///      reverts PoolIdCollision() when poolId <= type(uint160).max, so an LP id never equals a token id.
 ///      ponytail: pools(id) / oracles(id) / totalSupply(id) read raw slots, so for an id that is no pool they
 ///      can return another family's word where the reference returns 0. No write path takes a raw id.
+///      Reentrancy lock: transient slot LOCKED_SLOT (0), where the reference uses
+///      keccak256("huffswap.vault.lock") - 1. Transient storage is private to the contract and cleared after
+///      the transaction: the slot number cannot be observed.
+///
+///      Memory: 0x00..0x7f is scratch (slot preimages, token calls, event data, return data). Liquidity.balls
+///      keeps a per-call frame at 0x80..0x17f (pool id, reserves, timestamp, supply, amounts, shares).
+///
+///      Conventions. Stack comments list the bottom first and the top last: [a, b, top]. When BALLS calls a
+///      macro F(x, y, z), x ends on top, so F sees [z, y, x]; a fn's first return value is left on top.
+///      "ponytail:" marks a deliberate simplification and the limit it accepts.
 
 #include "src/libraries/Errors.huff"
 #include "src/libraries/SafeMath.huff"
 #include "src/libraries/SafeERC20.huff"
 #include "src/libraries/ReentrancyGuard.huff"
 
-#define constant LOCKED_SLOT = 0x00 // transient (EIP-1153)
+#define constant LOCKED_SLOT = 0x00 // transient (EIP-1153), used by LOCK / UNLOCK / CHECK_UNLOCKED
+// Tags or-ed into the owner word of a slot preimage (bits 160 and 161): balances, allowances, operator flags
+// and pool ids never hash the same preimage.
 #define constant BALANCE_TAG = 0x10000000000000000000000000000000000000000
 #define constant ALLOWANCE_TAG = 0x20000000000000000000000000000000000000000
 #define constant OPERATOR_TAG = 0x30000000000000000000000000000000000000000
-#define constant MASK112 = 0xffffffffffffffffffffffffffff
+#define constant MASK112 = 0xffffffffffffffffffffffffffff // type(uint112).max: reserves and swap amounts
+// The bits above an address
 #define constant HIGH96 = 0xffffffffffffffffffffffff0000000000000000000000000000000000000000
-#define constant MINIMUM_LIQUIDITY = 0x3e8
+#define constant MINIMUM_LIQUIDITY = 0x3e8 // 1000 shares locked on address(0) by a pool's first mint
+// supportsInterface ids, left-aligned as a bytes4 argument sits in calldata
 #define constant IID_ERC6909 = 0x0f632fb300000000000000000000000000000000000000000000000000000000
 #define constant IID_ERC165 = 0x01ffc9a700000000000000000000000000000000000000000000000000000000
 
+// The reference's events, as an ABI listing: no code here hashes them.
 #define event Transfer(address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount)
 #define event OperatorSet(address indexed owner, address indexed spender, bool approved)
 #define event Approval(address indexed owner, address indexed spender, uint256 indexed id, uint256 amount)
@@ -36,7 +87,9 @@
 #define event Sync(bytes32 indexed poolId, uint112 reserve0, uint112 reserve1)
 #define event Swap(bytes32 indexed poolId, address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out)
 
-// literal topics: the BALLS sources reference them as constants
+// Their topic0 as literals, keccak256 of each signature above: the vault's BALLS sources use them as constants
+// (build.sh's [NAME] -> __EVENT_HASH substitution, used for the tokens and the pair, is not applied to the
+// vault). The equivalence tests compare the vault's logs with the reference's.
 #define constant TRANSFER_EVENT = 0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859
 #define constant OPERATOR_SET_EVENT = 0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267
 #define constant APPROVAL_EVENT = 0xb3fd5071835887567a0671151121894ddccc2842f1d10bedad13e0d17cace9a7
@@ -45,8 +98,17 @@
 #define constant SYNC_EVENT = 0x873eef580d57e0cb771f209f01cb897b10e832c5b4935801f0b99d7be262ffdf
 #define constant SWAP_EVENT = 0x64ae5535b82d46e990d13e12229a57336b77bc68e7a3f17474e4b5b9338ba86f
 
-/// Reads an address from calldata at a computed position; dirty upper bits revert with empty data, like
-/// Solidity's ABI decoder.
+// Hand-written macros. Each one is declared in the .balls files that use it as
+// `extern NAME() stack(in, out) reads(...) writes(...)`; keep those declarations in step with the stack
+// and the effects documented here. BALLS has no loops and no if/else, so every branch of the port lives
+// below: most of them only pick one of two BALLS fns (the _NAME macros of Liquidity.balls and Swap.balls).
+
+// ---- Calldata decoding and revert helpers
+
+/// Reads an address from calldata at a computed position. Bits above 160 revert with empty data, as
+/// Solidity's decoder does when an element of a calldata address[] is accessed. Reads path[0] and path[i + 2]
+/// in Swap.balls (path[1] goes through FIRST_HOP_CHECKS; fixed-position arguments through REVERT_EMPTY_IF).
+/// Stack: [pos] -> [address]. Reverts: empty data.
 #define macro LOAD_ADDRESS() = takes(1) returns(1) {
     // [pos]
     calldataload
@@ -55,75 +117,11 @@
     clean:
 }
 
-/// Reentrancy guard of a function that makes no external call: nothing can re-enter it while it runs, so it
-/// only refuses to start inside another locked call (Reentrancy(), like LOCK). Setting and clearing the
-/// transient lock around it would be invisible: no other code runs in between, and the slot ends at 0 either way.
-#define macro CHECK_UNLOCKED() = takes(0) returns(0) {
-    [LOCKED_SLOT] tload iszero ok jumpi
-    0xab143c06 0x00 mstore // `Reentrancy()`.
-    0x04 0x1c revert
-    ok:
-}
-
-/// The first hop's input checks as one branch: [amount, tokenOut, ok] -> [amount]. When ok is 0 it finds the
-/// first failed check in the reference's order: path[1] with dirty upper bits (empty revert, the decoder on
-/// access), amount == 0 (InsufficientInputAmount()), amount above uint112 (Overflow()).
-#define macro FIRST_HOP_CHECKS() = takes(3) returns(1) {
-    ok jumpi
-    0xa0 shr iszero clean jumpi
-    0x00 dup1 revert
-    clean:
-    nonzero jumpi
-    0x098fb561 0x00 mstore
-    0x04 0x1c revert
-    nonzero:
-    0x35278d12 0x00 mstore
-    0x04 0x1c revert
-    ok:
-    pop
-}
-
-/// Runs the hops of the path from the calldata position of path[0] (already checked) to that of the last
-/// element: [last, amountIn, pos] -> [amountOut]. The path has two elements or more (InvalidPath), so the
-/// first hop always runs; each hop leaves its tokenOut as the next tokenIn, and the loop ends once the
-/// position of tokenOut reaches last.
-#define macro HOPS() = takes(3) returns(1) {
-    // takes: [last, amount, pos]
-    _HOPS_START()                        // [last, pos, tokenOut, amount, tokenOut, tokenIn]
-    loop:
-        dup2 dup2 lt                     // zeroForOne: tokenIn < tokenOut (equal tokens take the 1-to-0
-        HOP_BY_DIRECTION()               // side, whose pool (token, token) has no reserves)
-                                         // [last, pos, tokenOut, amountOut]
-        dup4 dup4 lt iszero done jumpi   // pos >= last: no hop left
-        _HOP_NEXT()                      // [last, pos + 32, path[i + 2], amountOut, path[i + 2], tokenOut]
-        loop jump
-    done:
-        swap3 pop pop pop
-}
-
-/// One hop in the pool's direction (_HOP_01 when tokenIn < tokenOut, else _HOP_10), so neither side needs a
-/// select per value: [amountIn, tokenOut, tokenIn, zeroForOne] -> [amountOut]
-#define macro HOP_BY_DIRECTION() = takes(4) returns(1) {
-    zeroForOne jumpi
-    _HOP_10()
-    done jump
-    zeroForOne:
-    _HOP_01()
-    done:
-}
-
-/// Accumulates the price oracles of a swapped pool unless no time passed (the swap already required both
-/// old reserves): [packed, id, elapsed]
-#define macro SWAP_TWAP_IF() = takes(3) returns(0) {
-    dup1 iszero none jumpi
-    _SWAP_TWAP()
-    done jump
-    none:
-    pop pop pop
-    done:
-}
-
-/// Reverts with empty data when the condition is true (malformed argument, like Solidity's decoder).
+/// Reverts with empty data when cond is non-zero, the way Solidity's ABI decoder rejects calldata. Every
+/// function that takes arguments ors all of its decoder checks into one cond: calldata shorter than its static
+/// head, an address with bits above 160, a bool above 1, a bytes4 with low bytes set, and for the four swaps
+/// the address[] offset, length and bounds (_DECODE_PATH in Swap.balls). swapInternal adds callvalue, which
+/// the dispatcher does not check for it. Stack: [cond] -> [].
 #define macro REVERT_EMPTY_IF() = takes(1) returns(0) {
     // [cond]
     iszero ok jumpi
@@ -131,7 +129,9 @@
     ok:
 }
 
-/// Panic(uint256 code) when the condition is true: the checked arithmetic the reference relies on.
+/// Panic(uint256 code) when cond is non-zero: the revert of the reference's checked arithmetic (the vault
+/// only uses code 0x11, overflow or underflow). Stack: [cond] -> []. Writes memory 0x00..0x3f, only when it
+/// reverts.
 #define macro PANIC_IF(code) = takes(1) returns(0) {
     // [cond]
     iszero ok jumpi
@@ -141,28 +141,55 @@
     ok:
 }
 
-/// Spends the allowance of caller over sender's id unless caller is the sender, an operator, or holds the
-/// max allowance (not decremented). InsufficientPermission() when the allowance is below amount.
+// ---- Reentrancy
+
+/// Reentrancy guard of a function that makes no external call (transfer, transferFrom, approve, setOperator,
+/// addLiquidityInternal, removeLiquidityInternal, swapInternal): nothing can re-enter it while it runs, so it
+/// only refuses to start inside another locked call (Reentrancy() = 0xab143c06, like LOCK). Setting and
+/// clearing the transient lock around it would be invisible: no other code runs in between, and the slot ends
+/// at 0 either way. Functions that call a token use LOCK / UNLOCK (src/libraries/ReentrancyGuard.huff).
+/// Stack: [] -> []. Reads the transient LOCKED_SLOT.
+#define macro CHECK_UNLOCKED() = takes(0) returns(0) {
+    [LOCKED_SLOT] tload iszero ok jumpi
+    0xab143c06 0x00 mstore // `Reentrancy()`.
+    0x04 0x1c revert
+    ok:
+}
+
+// ---- Ledger
+
+/// transferFrom's permission check (VaultLedger.transferFrom): nothing to do when caller is the sender or
+/// isOperator[sender][caller]; otherwise spends allowance[sender][caller][id], unless it is type(uint256).max
+/// (an unlimited allowance is not decremented). Emits no Approval, like the reference.
+/// Stack: [amount, id, sender] -> []. Reads the operator and allowance slots, writes the allowance slot, uses
+/// memory 0x00..0x5f for the slot preimages. Reverts InsufficientPermission() = 0xdeda9030 when the
+/// allowance is below amount.
 #define macro AUTHORIZE() = takes(3) returns(0) {
     // takes: [amount, id, sender]
-    dup1 caller eq skip jumpi
-    caller dup2 OPERATOR_SLOT() sload skip jumpi
+    dup1 caller eq authorized jumpi
+    caller dup2 OPERATOR_SLOT() sload authorized jumpi
     dup2 caller dup3 ALLOWANCE_SLOT()      // [amount, id, sender, slot]
     dup1 sload                             // [amount, id, sender, slot, allowed]
-    dup1 not iszero spent jumpi
+    dup1 not iszero unlimited jumpi        // allowed == type(uint256).max
     dup5 dup2 lt iszero enough jumpi       // allowed < amount
     0xdeda9030 0x00 mstore
     0x04 0x1c revert
     enough:
     dup5 swap1 sub swap1 sstore            // allowance = allowed - amount
-    skip jump
-    spent:
+    authorized jump
+    unlimited:
     pop pop
-    skip:
+    authorized:
     pop pop pop
 }
 
-/// First mint or not: [supply]. Each branch leaves the shares to mint in the frame (0x160).
+// ---- Liquidity branches (Liquidity.balls; frame slots as in its header)
+
+/// _mintShares' `if (supply == 0)`: _MINT_FIRST for a pool's first mint (PoolIdCollision(), sqrt of the
+/// product, MINIMUM_LIQUIDITY locked on address(0) and the frame's supply set to it), else _MINT_NEXT (the
+/// smaller of the two pro-rata shares). Each branch leaves the shares to mint in the frame (0x160) and
+/// reverts InsufficientLiquidityMinted() when there are none.
+/// Stack: [supply] -> []. Effects: those of the branch taken (storage, memory, logs).
 #define macro FIRST_OR_NEXT() = takes(1) returns(0) {
     iszero first jumpi
     _MINT_NEXT()
@@ -172,14 +199,17 @@
     done:
 }
 
-/// Re-pairs the received amounts unless skip: [skip]
+/// _pullPaired's early return: when skip is 0 (some side arrived short and the pool has a supply), _REPAIR
+/// re-pairs the received amounts in the frame (0x120 / 0x140), checks the mins again and credits the unpaired
+/// rest. Stack: [skip] -> []. Effects: those of _REPAIR.
 #define macro REPAIR_UNLESS() = takes(1) returns(0) {
     skip jumpi
     _REPAIR()
     skip:
 }
 
-/// Credits the unpaired rest of a pull and emits its Transfer, unless there is none: [token, excess]
+/// _creditExcess' `if (excess == 0) return`: otherwise credits excess of token to the caller and emits
+/// Transfer(caller, address(0), caller, token, excess). Stack: [token, excess] -> [].
 #define macro CREDIT_EXCESS_IF_ANY() = takes(2) returns(0) {
     dup1 iszero none jumpi
     _CREDIT_EXCESS()
@@ -189,12 +219,83 @@
     done:
 }
 
-/// Accumulates the price oracles when cond (time passed and both old reserves are set): [elapsed, cond]
+/// _update's oracle block: accumulates both price oracles over elapsed when cond, which the caller computes as
+/// elapsed != 0 and reserve0 * reserve1 != 0 (two uint112 cannot wrap, so the product is 0 only when one
+/// reserve is). Stack: [elapsed, cond] -> []. Writes slots id + 1 and id + 2.
 #define macro TWAP_IF() = takes(2) returns(0) {
     iszero none jumpi
     _TWAP()
     done jump
     none:
     pop
+    done:
+}
+
+// ---- Swap (Swap.balls)
+
+/// The first hop's input checks as one branch, ok being their conjunction computed by _HOPS_START. When ok
+/// is 0 it finds the first failed check in the reference's order: path[1] with dirty upper bits (empty revert,
+/// the decoder on access), amount == 0 (InsufficientInputAmount() = 0x098fb561), amount above uint112
+/// (Overflow() = 0x35278d12). Later hops skip the amount checks (their amount is the previous output, in
+/// [1, reserveOut)); their tokenOut is checked by LOAD_ADDRESS in _HOP_NEXT.
+/// Stack: [amount, tokenOut, ok] -> [amount]. Writes memory 0x00..0x1f, only when it reverts.
+#define macro FIRST_HOP_CHECKS() = takes(3) returns(1) {
+    ok jumpi
+    0xa0 shr iszero clean jumpi            // [amount]
+    0x00 dup1 revert
+    clean:
+    nonzero jumpi                          // amount != 0, so it is above uint112
+    0x098fb561 0x00 mstore
+    0x04 0x1c revert
+    nonzero:
+    0x35278d12 0x00 mstore
+    0x04 0x1c revert
+    ok:
+    pop
+}
+
+/// _route's loop: runs the hops of the path from the calldata position of path[0] (already checked) to that of
+/// the last element. The caller has already required two elements or more (InvalidPath()), so the first hop
+/// always runs; each hop leaves its tokenOut as the next tokenIn, and the loop ends once the position of
+/// tokenOut reaches last (positions step by 32 from pos, and last = pos + 32 * (length - 1)). The caller
+/// checks amountOutMin afterwards, as _route does.
+/// Stack: [last, amountIn, pos] -> [amountOut]. Effects: those of the hops (pool storage, memory 0x00..0x7f,
+/// Sync and Swap logs) and their reverts.
+#define macro HOPS() = takes(3) returns(1) {
+    // takes: [last, amount, pos]
+    _HOPS_START()                        // [last, outPos, tokenOut, amount, tokenOut, tokenIn]: outPos is
+                                         // the position of tokenOut (pos + 32, path[1])
+    loop:
+        dup2 dup2 lt                     // zeroForOne: tokenIn < tokenOut (equal tokens take the 1-to-0
+        HOP_BY_DIRECTION()               // side, whose pool (token, token) has no reserves)
+                                         // [last, outPos, tokenOut, amountOut]
+        dup4 dup4 lt iszero done jumpi   // outPos >= last: no hop left
+        _HOP_NEXT()                      // [last, outPos + 32, path[i + 2], amountOut, path[i + 2], tokenOut]
+        loop jump
+    done:
+        swap3 pop pop pop
+}
+
+/// One hop in the pool's direction (_HOP_01 when tokenIn < tokenOut, else _HOP_10), so neither side needs a
+/// select per value. Stack: [amountIn, tokenOut, tokenIn, zeroForOne] -> [amountOut]. Effects: those of the
+/// hop (its reverts, the pool's slots, memory 0x00..0x7f, Sync and Swap).
+#define macro HOP_BY_DIRECTION() = takes(4) returns(1) {
+    zeroForOne jumpi
+    _HOP_10()
+    done jump
+    zeroForOne:
+    _HOP_01()
+    done:
+}
+
+/// _update's oracle block for a swapped pool: accumulates the price oracles unless no time passed. _QUOTE
+/// already required both old reserves, so elapsed is the only condition left.
+/// Stack: [packed, id, elapsed] -> []. Writes slots id + 1 and id + 2.
+#define macro SWAP_TWAP_IF() = takes(3) returns(0) {
+    dup1 iszero none jumpi
+    _SWAP_TWAP()
+    done jump
+    none:
+    pop pop pop
     done:
 }

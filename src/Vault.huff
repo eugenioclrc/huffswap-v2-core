@@ -1,6 +1,13 @@
-/// @title HuffSwap Vault entry point (see src/vault/huff/template.huff)
+/// @title HuffSwap Vault: entry point
+/// @notice The function table and the selector dispatcher of the Huff port of src/vault/HuffSwapVault.sol.
+///         src/vault/huff/template.huff has the map of the port (files, storage layout, build, tests); the
+///         function bodies are the BALLS macros assembled into src/vault/huff/main.huff.
 #include "src/vault/huff/main.huff"
 
+// The reference's 23 external functions (forge inspect src/vault/HuffSwapVault.sol:HuffSwapVault
+// methodIdentifiers). Nothing in the bytecode comes from these lines: MAIN compares literal selectors and each
+// body writes its own return data (hence the placeholder `returns ()`). build.sh reads them to check the
+// dispatcher below.
 #define function MINIMUM_LIQUIDITY() nonpayable returns ()
 #define function addLiquidity(address,address,uint256,uint256,uint256,uint256,uint256) nonpayable returns ()
 #define function addLiquidityInternal(address,address,uint256,uint256,uint256,uint256,uint256) nonpayable returns ()
@@ -25,12 +32,23 @@
 #define function transferFrom(address,address,uint256,uint256) nonpayable returns ()
 #define function withdraw(address,uint256) nonpayable returns ()
 
-// Dispatch: swapInternal (the arbitrage hot path) is checked first; everything else goes through a 32-bucket
-// packed jumptable indexed by a perfect hash of the selector, ((sig * 3571) >> 29) & 31, and each target
-// re-checks the full selector. Unknown selectors and any call with value revert with empty data, like the
-// Solidity reference: each target folds callvalue into its selector re-check, and swapInternal into its
-// decoder's empty revert. build.sh fails on a collision or a missing entry.
-// ponytail: the hash is perfect only for this selector set; a new function needs a new (M, shift).
+// Dispatch, in three steps:
+// 1. swapInternal (the arbitrage hot path) is compared first. It cannot be in the table anyway: its selector
+//    hashes to bucket 26, swapExactIn's; the hash is collision-free only for the other 22 selectors.
+// 2. Every other selector goes through VAULT_DISPATCH, 32 buckets of 2-byte code offsets indexed by a perfect
+//    hash of the selector, ((sig * 3571) >> 29) & 31. MAIN computes ((sig * 3571) >> 28) & 0x3e, the bucket
+//    times 2 (the byte offset of its entry), copies the entry's 2 bytes from code to memory 0x1e..0x1f and
+//    jumps to mload(0x00): memory is still all zero, so that word is the label.
+// 3. Any 4 bytes land in some bucket, so each target re-checks the full selector: `sel sub` gives 0 only for
+//    its own selector, callvalue is or-ed in, and anything non-zero jumps to not_found. Empty buckets point
+//    at not_found directly. The dispatch leaves sig on the stack for that `sub`; when swapInternal matches or
+//    an empty bucket jumps straight to not_found it stays there, harmless since both end in return or revert.
+// The reference has no fallback, no receive and no payable function, so both revert with empty data on an
+// unknown selector, on calldata shorter than 4 bytes (no selector ends in a zero byte, so a zero-padded one
+// matches none) and on any call with value: each target folds callvalue into its selector re-check, and
+// swapInternal into its decoder's empty revert (Swap.balls). build.sh fails on a collision or a missing entry.
+// ponytail: the hash is perfect only for this selector set; a new function needs a new (M, shift), new jt_N
+// labels and the same change in build.sh's check.
 #define jumptable__packed VAULT_DISPATCH {
     jt_0 not_found not_found jt_3 jt_4 not_found not_found jt_7
     jt_8 jt_9 jt_10 jt_11 not_found jt_13 jt_14 not_found
@@ -38,12 +56,15 @@
     jt_24 not_found jt_26 jt_27 jt_28 jt_29 not_found jt_31
 }
 
+/// Entry point: routes the call to its function body (jt_N is bucket N; swapInternalJump comes first, then the
+/// jt_N targets in the function table's order). Every body ends in return, stop or revert, so no target falls
+/// through to the next.
 #define macro MAIN() = takes(0) returns(0) {
     0x00 calldataload 0xe0 shr                 // [sig]
     dup1 0xa241de99 eq swapInternalJump jumpi
     dup1 0x0df3 mul 0x1c shr 0x3e and          // [sig, (((sig * 3571) >> 29) & 31) * 2]
     __tablestart(VAULT_DISPATCH) add           // [sig, ptr]
-    0x02 swap1 0x1e codecopy                   // mem[0x1e..0x20] = label (fresh memory, so mload(0) == label)
+    0x02 swap1 0x1e codecopy                   // mem[0x1e..0x1f] = label (fresh memory, so mload(0) == label)
     0x00 mload jump
 
     not_found:
