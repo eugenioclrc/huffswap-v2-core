@@ -31,7 +31,7 @@ extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)                     // src/
 extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)           // template.huff
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)                  // src/libraries/ReentrancyGuard.huff
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)          // src/libraries/ReentrancyGuard.huff
-extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)  // template.huff
+extern CHECK_UNLOCKED() stack(0, 0) writes(CONTROL_FLOW, STORAGE)  // template.huff
 extern MIN() stack(2, 1) reads(CONTROL_FLOW)                             // src/libraries/SafeMath.huff
 extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)         // src/libraries/SafeERC20.huff
 extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)                         // Slots.balls
