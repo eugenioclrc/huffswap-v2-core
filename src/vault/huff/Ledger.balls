@@ -74,6 +74,7 @@ fn _EMIT_TRANSFER(sender, receiver, id, amount) {
 }
 
 fn DEPOSIT() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
     token = CALLDATA_ADDRESS<0x04>()
     amount = calldataload(0x24)
     LOCK()
@@ -86,6 +87,7 @@ fn DEPOSIT() -> () {
 }
 
 fn WITHDRAW() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
     token = CALLDATA_ADDRESS<0x04>()
     amount = calldataload(0x24)
     LOCK()
@@ -97,6 +99,7 @@ fn WITHDRAW() -> () {
 }
 
 fn TRANSFER() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0x64))
     receiver = CALLDATA_ADDRESS<0x04>()
     id = calldataload(0x24)
     amount = calldataload(0x44)
@@ -111,6 +114,7 @@ fn TRANSFER() -> () {
 }
 
 fn TRANSFER_FROM() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0x84))
     sender = CALLDATA_ADDRESS<0x04>()
     receiver = CALLDATA_ADDRESS<0x24>()
     id = calldataload(0x44)
@@ -127,6 +131,7 @@ fn TRANSFER_FROM() -> () {
 }
 
 fn APPROVE() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0x64))
     spender = CALLDATA_ADDRESS<0x04>()
     id = calldataload(0x24)
     amount = calldataload(0x44)
@@ -140,6 +145,7 @@ fn APPROVE() -> () {
 }
 
 fn SET_OPERATOR() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
     spender = CALLDATA_ADDRESS<0x04>()
     approved = calldataload(0x24)
     REVERT_EMPTY_IF(gt(approved, 0x01))

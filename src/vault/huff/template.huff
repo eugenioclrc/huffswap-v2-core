@@ -44,21 +44,19 @@
 #define constant SYNC_EVENT = 0x873eef580d57e0cb771f209f01cb897b10e832c5b4935801f0b99d7be262ffdf
 #define constant SWAP_EVENT = 0x64ae5535b82d46e990d13e12229a57336b77bc68e7a3f17474e4b5b9338ba86f
 
-/// Reads an address argument; dirty upper bits revert with empty data, like Solidity's ABI decoder.
-#define macro CALLDATA_ADDRESS(off) = takes(0) returns(1) {
-    <off> calldataload          // [x]
-    dup1 0xa0 shr iszero clean jumpi
-    0x00 dup1 revert
-    clean:
-}
-
-/// Reads an address from calldata at a computed position; dirty upper bits revert with empty data.
+/// Reads an address from calldata at a computed position; dirty upper bits revert with empty data, like
+/// Solidity's ABI decoder.
 #define macro LOAD_ADDRESS() = takes(1) returns(1) {
     // [pos]
     calldataload
     dup1 0xa0 shr iszero clean jumpi
     0x00 dup1 revert
     clean:
+}
+
+/// Reads the address argument at a fixed calldata offset (see LOAD_ADDRESS).
+#define macro CALLDATA_ADDRESS(off) = takes(0) returns(1) {
+    <off> LOAD_ADDRESS()
 }
 
 /// Runs the hops of the path: frame 0x180 = calldata position of path[i], 0x1a0 = position of the last

@@ -44,21 +44,19 @@
 #define constant SYNC_EVENT = 0x873eef580d57e0cb771f209f01cb897b10e832c5b4935801f0b99d7be262ffdf
 #define constant SWAP_EVENT = 0x64ae5535b82d46e990d13e12229a57336b77bc68e7a3f17474e4b5b9338ba86f
 
-/// Reads an address argument; dirty upper bits revert with empty data, like Solidity's ABI decoder.
-#define macro CALLDATA_ADDRESS(off) = takes(0) returns(1) {
-    <off> calldataload          // [x]
-    dup1 0xa0 shr iszero clean jumpi
-    0x00 dup1 revert
-    clean:
-}
-
-/// Reads an address from calldata at a computed position; dirty upper bits revert with empty data.
+/// Reads an address from calldata at a computed position; dirty upper bits revert with empty data, like
+/// Solidity's ABI decoder.
 #define macro LOAD_ADDRESS() = takes(1) returns(1) {
     // [pos]
     calldataload
     dup1 0xa0 shr iszero clean jumpi
     0x00 dup1 revert
     clean:
+}
+
+/// Reads the address argument at a fixed calldata offset (see LOAD_ADDRESS).
+#define macro CALLDATA_ADDRESS(off) = takes(0) returns(1) {
+    <off> LOAD_ADDRESS()
 }
 
 /// Runs the hops of the path: frame 0x180 = calldata position of path[i], 0x1a0 = position of the last
@@ -215,6 +213,10 @@
     0x1                         // [0x20, 0x0, 0x1]
     0x0                         // [0x20, 0x0, 0x1, 0x0]
     0x24                        // [0x20, 0x0, 0x1, 0x0, 0x24]
+    calldatasize                // [0x20, 0x0, 0x1, 0x0, 0x24, calldatasize()]
+    0x64                        // [0x20, 0x0, 0x1, 0x0, 0x24, calldatasize(), 0x64]
+    gt                          // [0x20, 0x0, 0x1, 0x0, 0x24, gt(0x64, calldatasize())]
+    REVERT_EMPTY_IF()           // [0x20, 0x0, 0x1, 0x0, 0x24]
     calldataload                // [0x20, 0x0, 0x1, 0x0, id]
     CALLDATA_ADDRESS(0x4)       // [0x20, 0x0, 0x1, 0x0, id, spender]
     caller                      // [0x20, 0x0, 0x1, 0x0, id, spender, caller()]
@@ -241,6 +243,10 @@
 
 #define macro DEPOSIT() = takes(0) returns(0) {
     // takes:                      []
+    0x44                        // [0x44]
+    calldatasize                // [0x44, calldatasize()]
+    lt                          // [lt(calldatasize(), 0x44)]
+    REVERT_EMPTY_IF()           // []
     CALLDATA_ADDRESS(0x4)       // [token]
     0x24                        // [token, 0x24]
     LOCK()                      // [token, 0x24]
@@ -271,6 +277,10 @@
     0x0                         // [0x20, 0x0]
     0x1                         // [0x20, 0x0, 0x1]
     0x0                         // [0x20, 0x0, 0x1, 0x0]
+    calldatasize                // [0x20, 0x0, 0x1, 0x0, calldatasize()]
+    0x44                        // [0x20, 0x0, 0x1, 0x0, calldatasize(), 0x44]
+    gt                          // [0x20, 0x0, 0x1, 0x0, gt(0x44, calldatasize())]
+    REVERT_EMPTY_IF()           // [0x20, 0x0, 0x1, 0x0]
     CALLDATA_ADDRESS(0x4)       // [0x20, 0x0, 0x1, 0x0, spender]
     caller                      // [0x20, 0x0, 0x1, 0x0, spender, caller()]
     [OPERATOR_SET_EVENT]        // [0x20, 0x0, 0x1, 0x0, spender, caller(), OPERATOR_SET_EVENT]
@@ -306,6 +316,10 @@
     0x44                        // [0x20, 0x0, 0x1, 0x0, 0x44]
     calldataload                // [0x20, 0x0, 0x1, 0x0, amount]
     0x24                        // [0x20, 0x0, 0x1, 0x0, amount, 0x24]
+    calldatasize                // [0x20, 0x0, 0x1, 0x0, amount, 0x24, calldatasize()]
+    0x64                        // [0x20, 0x0, 0x1, 0x0, amount, 0x24, calldatasize(), 0x64]
+    gt                          // [0x20, 0x0, 0x1, 0x0, amount, 0x24, gt(0x64, calldatasize())]
+    REVERT_EMPTY_IF()           // [0x20, 0x0, 0x1, 0x0, amount, 0x24]
     calldataload                // [0x20, 0x0, 0x1, 0x0, amount, id]
     CALLDATA_ADDRESS(0x4)       // [0x20, 0x0, 0x1, 0x0, amount, id, receiver]
     caller                      // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller()]
@@ -331,11 +345,15 @@
     // takes:                      []
     0x64                        // [0x64]
     calldataload                // [amount]
-    CALLDATA_ADDRESS(0x4)       // [amount, sender]
-    CALLDATA_ADDRESS(0x24)      // [amount, sender, receiver]
-    0x44                        // [amount, sender, receiver, 0x44]
-    calldataload                // [amount, sender, receiver, id]
-    swap2                       // [amount, id, receiver, sender]
+    0x44                        // [amount, 0x44]
+    0x84                        // [amount, 0x44, 0x84]
+    calldatasize                // [amount, 0x44, 0x84, calldatasize()]
+    lt                          // [amount, 0x44, lt(calldatasize(), 0x84)]
+    REVERT_EMPTY_IF()           // [amount, 0x44]
+    calldataload                // [amount, id]
+    CALLDATA_ADDRESS(0x4)       // [amount, id, sender]
+    CALLDATA_ADDRESS(0x24)      // [amount, id, sender, receiver]
+    swap1                       // [amount, id, receiver, sender]
     dup4                        // [amount, id, receiver, sender, amount]
     dup4                        // [amount, id, receiver, sender, amount, id]
     LOCK()                      // [amount, id, receiver, sender, amount, id]
@@ -367,6 +385,10 @@
     0x24                        // [0x24]
     calldataload                // [amount]
     caller                      // [amount, caller()]
+    calldatasize                // [amount, caller(), calldatasize()]
+    0x44                        // [amount, caller(), calldatasize(), 0x44]
+    gt                          // [amount, caller(), gt(0x44, calldatasize())]
+    REVERT_EMPTY_IF()           // [amount, caller()]
     CALLDATA_ADDRESS(0x4)       // [amount, caller(), token]
     dup3                        // [amount, caller(), token, amount]
     dup2                        // [amount, caller(), token, amount, token]
@@ -1663,6 +1685,10 @@
 // balls-insert-start
 #define macro ALLOWANCE() = takes(0) returns(0) {
     // takes:                      []
+    calldatasize                // [calldatasize()]
+    0x64                        // [calldatasize(), 0x64]
+    gt                          // [gt(0x64, calldatasize())]
+    REVERT_EMPTY_IF()           // []
     CALLDATA_ADDRESS(0x4)       // [owner]
     CALLDATA_ADDRESS(0x24)      // [owner, spender]
     0x44                        // [owner, spender, 0x44]
@@ -1683,6 +1709,10 @@
     0x20                        // [0x20]
     0x0                         // [0x20, 0x0]
     0x24                        // [0x20, 0x0, 0x24]
+    calldatasize                // [0x20, 0x0, 0x24, calldatasize()]
+    0x44                        // [0x20, 0x0, 0x24, calldatasize(), 0x44]
+    gt                          // [0x20, 0x0, 0x24, gt(0x44, calldatasize())]
+    REVERT_EMPTY_IF()           // [0x20, 0x0, 0x24]
     calldataload                // [0x20, 0x0, calldataload(0x24)]
     CALLDATA_ADDRESS(0x4)       // [0x20, 0x0, calldataload(0x24), owner]
     BALANCE_SLOT()              // [0x20, 0x0, BALANCE_SLOT<>(owner, calldataload(0x24))]
@@ -1695,6 +1725,10 @@
 
 #define macro IS_OPERATOR() = takes(0) returns(0) {
     // takes:                      []
+    calldatasize                // [calldatasize()]
+    0x44                        // [calldatasize(), 0x44]
+    gt                          // [gt(0x44, calldatasize())]
+    REVERT_EMPTY_IF()           // []
     CALLDATA_ADDRESS(0x4)       // [owner]
     CALLDATA_ADDRESS(0x24)      // [owner, spender]
     swap1                       // [spender, owner]
@@ -1726,11 +1760,15 @@
     0x4                         // [0x40, 0x0, 0x4]
     calldataload                // [0x40, 0x0, id]
     0x2                         // [0x40, 0x0, id, 0x2]
-    dup2                        // [0x40, 0x0, id, 0x2, id]
-    0x1                         // [0x40, 0x0, id, 0x2, id, 0x1]
-    add                         // [0x40, 0x0, id, 0x2, add(0x1, id)]
-    sload                       // [0x40, 0x0, id, 0x2, sload(add(0x1, id))]
-    0x0                         // [0x40, 0x0, id, 0x2, sload(add(0x1, id)), 0x0]
+    0x1                         // [0x40, 0x0, id, 0x2, 0x1]
+    dup3                        // [0x40, 0x0, id, 0x2, 0x1, id]
+    add                         // [0x40, 0x0, id, 0x2, add(id, 0x1)]
+    sload                       // [0x40, 0x0, id, 0x2, sload(add(id, 0x1))]
+    0x0                         // [0x40, 0x0, id, 0x2, sload(add(id, 0x1)), 0x0]
+    0x24                        // [0x40, 0x0, id, 0x2, sload(add(id, 0x1)), 0x0, 0x24]
+    calldatasize                // [0x40, 0x0, id, 0x2, sload(add(id, 0x1)), 0x0, 0x24, calldatasize()]
+    lt                          // [0x40, 0x0, id, 0x2, sload(add(id, 0x1)), 0x0, lt(calldatasize(), 0x24)]
+    REVERT_EMPTY_IF()           // [0x40, 0x0, id, 0x2, sload(add(id, 0x1)), 0x0]
     mstore                      // [0x40, 0x0, id, 0x2]
     add                         // [0x40, 0x0, add(0x2, id)]
     sload                       // [0x40, 0x0, sload(add(0x2, id))]
@@ -1755,6 +1793,10 @@
     and                         // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112)]
     0x20                        // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20]
     [MASK112]                   // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, MASK112]
+    0x24                        // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, MASK112, 0x24]
+    calldatasize                // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, MASK112, 0x24, calldatasize()]
+    lt                          // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, MASK112, lt(calldatasize(), 0x24)]
+    REVERT_EMPTY_IF()           // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, MASK112]
     dup5                        // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, MASK112, packed]
     and                         // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, and(packed, MASK112)]
     0x0                         // [0x60, 0x0, packed, 0xe0, and(shr(0x70, packed), MASK112), 0x20, and(packed, MASK112), 0x0]
@@ -1770,6 +1812,10 @@
 #define macro POOL_ID() = takes(0) returns(0) {
     // takes:                      []
     0x40                        // [0x40]
+    calldatasize                // [0x40, calldatasize()]
+    0x44                        // [0x40, calldatasize(), 0x44]
+    gt                          // [0x40, gt(0x44, calldatasize())]
+    REVERT_EMPTY_IF()           // [0x40]
     CALLDATA_ADDRESS(0x4)       // [0x40, token0]
     CALLDATA_ADDRESS(0x24)      // [0x40, token0, token1]
     swap1                       // [0x40, token1, token0]
@@ -1791,18 +1837,22 @@
     // takes:                      []
     0x4                         // [0x4]
     calldataload                // [interfaceId]
-    [IID_ERC165]                // [interfaceId, IID_ERC165]
-    dup2                        // [interfaceId, IID_ERC165, interfaceId]
-    eq                          // [interfaceId, eq(interfaceId, IID_ERC165)]
-    swap1                       // [eq(interfaceId, IID_ERC165), interfaceId]
-    [IID_ERC6909]               // [eq(interfaceId, IID_ERC165), interfaceId, IID_ERC6909]
-    dup2                        // [eq(interfaceId, IID_ERC165), interfaceId, IID_ERC6909, interfaceId]
-    0x20                        // [eq(interfaceId, IID_ERC165), interfaceId, IID_ERC6909, interfaceId, 0x20]
-    shl                         // [eq(interfaceId, IID_ERC165), interfaceId, IID_ERC6909, shl(0x20, interfaceId)]
-    REVERT_EMPTY_IF()           // [eq(interfaceId, IID_ERC165), interfaceId, IID_ERC6909]
-    eq                          // [eq(interfaceId, IID_ERC165), eq(IID_ERC6909, interfaceId)]
-    or                          // [or(eq(IID_ERC6909, interfaceId), eq(interfaceId, IID_ERC165))]
-    0x0                         // [or(eq(IID_ERC6909, interfaceId), eq(interfaceId, IID_ERC165)), 0x0]
+    [IID_ERC6909]               // [interfaceId, IID_ERC6909]
+    dup2                        // [interfaceId, IID_ERC6909, interfaceId]
+    eq                          // [interfaceId, eq(interfaceId, IID_ERC6909)]
+    swap1                       // [eq(interfaceId, IID_ERC6909), interfaceId]
+    [IID_ERC165]                // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165]
+    dup2                        // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, interfaceId]
+    0x20                        // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, interfaceId, 0x20]
+    0x24                        // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, interfaceId, 0x20, 0x24]
+    calldatasize                // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, interfaceId, 0x20, 0x24, calldatasize()]
+    lt                          // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, interfaceId, 0x20, lt(calldatasize(), 0x24)]
+    REVERT_EMPTY_IF()           // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, interfaceId, 0x20]
+    shl                         // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165, shl(0x20, interfaceId)]
+    REVERT_EMPTY_IF()           // [eq(interfaceId, IID_ERC6909), interfaceId, IID_ERC165]
+    eq                          // [eq(interfaceId, IID_ERC6909), eq(IID_ERC165, interfaceId)]
+    or                          // [or(eq(IID_ERC165, interfaceId), eq(interfaceId, IID_ERC6909))]
+    0x0                         // [or(eq(IID_ERC165, interfaceId), eq(interfaceId, IID_ERC6909)), 0x0]
     mstore                      // []
     0x20                        // [0x20]
     0x0                         // [0x20, 0x0]
@@ -1820,6 +1870,10 @@
     add                         // [0x20, 0x0, add(0x3, calldataload(0x4))]
     sload                       // [0x20, 0x0, sload(add(0x3, calldataload(0x4)))]
     0x0                         // [0x20, 0x0, sload(add(0x3, calldataload(0x4))), 0x0]
+    calldatasize                // [0x20, 0x0, sload(add(0x3, calldataload(0x4))), 0x0, calldatasize()]
+    0x24                        // [0x20, 0x0, sload(add(0x3, calldataload(0x4))), 0x0, calldatasize(), 0x24]
+    gt                          // [0x20, 0x0, sload(add(0x3, calldataload(0x4))), 0x0, gt(0x24, calldatasize())]
+    REVERT_EMPTY_IF()           // [0x20, 0x0, sload(add(0x3, calldataload(0x4))), 0x0]
     mstore                      // [0x20, 0x0]
     return                      // []
     // returns:                    []
