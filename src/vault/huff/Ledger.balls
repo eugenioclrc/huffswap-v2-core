@@ -6,8 +6,15 @@ extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern MIN() stack(2, 1) reads(CONTROL_FLOW)
 extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
 extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)
+extern ALLOWANCE_SLOT() stack(3, 1) writes(MEMORY)
+extern OPERATOR_SLOT() stack(2, 1) writes(MEMORY)
+extern CHECK_RECEIVER() stack(1, 0) writes(CONTROL_FLOW, MEMORY)
+extern AUTHORIZE() stack(3, 0) writes(CONTROL_FLOW, MEMORY, STORAGE)
+extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 
 const TRANSFER_EVENT
+const APPROVAL_EVENT
+const OPERATOR_SET_EVENT
 
 /// Strict balanceOf(this): a failed call or short returndata reverts instead of reading as 0.
 fn _SELF_BALANCE(token) -> (amount) {
@@ -87,4 +94,60 @@ fn WITHDRAW() -> () {
     ERC20_TRANSFER(token, caller(), amount)
     UNLOCK()
     stop()
+}
+
+fn TRANSFER() -> () {
+    receiver = CALLDATA_ADDRESS<0x04>()
+    id = calldataload(0x24)
+    amount = calldataload(0x44)
+    LOCK()
+    CHECK_RECEIVER(receiver)
+    _DEBIT(caller(), id, amount)
+    _CREDIT(receiver, id, amount)
+    _EMIT_TRANSFER(caller(), receiver, id, amount)
+    UNLOCK()
+    mstore(0x00, 0x01)
+    return(0x00, 0x20)
+}
+
+fn TRANSFER_FROM() -> () {
+    sender = CALLDATA_ADDRESS<0x04>()
+    receiver = CALLDATA_ADDRESS<0x24>()
+    id = calldataload(0x44)
+    amount = calldataload(0x64)
+    LOCK()
+    CHECK_RECEIVER(receiver)
+    AUTHORIZE(sender, id, amount)
+    _DEBIT(sender, id, amount)
+    _CREDIT(receiver, id, amount)
+    _EMIT_TRANSFER(sender, receiver, id, amount)
+    UNLOCK()
+    mstore(0x00, 0x01)
+    return(0x00, 0x20)
+}
+
+fn APPROVE() -> () {
+    spender = CALLDATA_ADDRESS<0x04>()
+    id = calldataload(0x24)
+    amount = calldataload(0x44)
+    LOCK()
+    sstore(ALLOWANCE_SLOT(caller(), spender, id), amount)
+    mstore(0x00, amount)
+    log4(0x00, 0x20, APPROVAL_EVENT, caller(), spender, id)
+    UNLOCK()
+    mstore(0x00, 0x01)
+    return(0x00, 0x20)
+}
+
+fn SET_OPERATOR() -> () {
+    spender = CALLDATA_ADDRESS<0x04>()
+    approved = calldataload(0x24)
+    REVERT_EMPTY_IF(gt(approved, 0x01))
+    LOCK()
+    sstore(OPERATOR_SLOT(caller(), spender), approved)
+    mstore(0x00, approved)
+    log3(0x00, 0x20, OPERATOR_SET_EVENT, caller(), spender)
+    UNLOCK()
+    mstore(0x00, 0x01)
+    return(0x00, 0x20)
 }

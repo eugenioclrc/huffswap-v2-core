@@ -7,6 +7,7 @@ import {HuffSwapVault} from "src/vault/HuffSwapVault.sol";
 import {VaultLedger} from "src/vault/VaultLedger.sol";
 import {IVault} from "./IVault.sol";
 import {deployVault} from "../Deploy.sol";
+import {LedgerTest} from "./Ledger.t.sol";
 import {FeeOnTransferToken, FlakyBalanceToken, FullFeeToken, ExtraInflowToken} from "./mocks.sol";
 
 /// Same call on the Solidity reference and on the Huff port: same success, same return or revert data, same
@@ -126,5 +127,149 @@ contract HuffVaultSliceTest is VaultEquivalence {
         (bool ok, bytes memory ret) = address(huff).call{value: 1}(abi.encodeCall(IVault.MINIMUM_LIQUIDITY, ()));
         assertFalse(ok);
         assertEq(ret.length, 0);
+    }
+}
+
+/// The whole Ledger suite on the Huff port.
+contract LedgerTestHuff is LedgerTest {
+    function _deployVault() internal override returns (HuffSwapVault) {
+        return HuffSwapVault(deployVault(vm));
+    }
+}
+
+contract HuffVaultLedgerTest is VaultEquivalence {
+    MockERC20 token;
+    address alice = makeAddr("alice");
+    address bob = makeAddr("bob");
+    address carol = makeAddr("carol");
+    uint256 id;
+
+    function setUp() public {
+        _setUpVaults();
+        token = new MockERC20();
+        token.initialize("T", "T", 18);
+        id = uint256(uint160(address(token)));
+        _fund(address(token), alice, 100e18);
+        _same(alice, abi.encodeCall(IVault.deposit, (address(token), 100e18)));
+    }
+
+    function _transfer(address from, address to, uint256 amount) internal returns (bytes memory) {
+        return _same(from, abi.encodeCall(IVault.transfer, (to, id, amount)));
+    }
+
+    function _transferFrom(address from, address owner, address to, uint256 amount) internal returns (bytes memory) {
+        return _same(from, abi.encodeCall(IVault.transferFrom, (owner, to, id, amount)));
+    }
+
+    function _balances(address who) internal view returns (uint256 s, uint256 h) {
+        return (sol.balanceOf(who, id), huff.balanceOf(who, id));
+    }
+
+    function test_transfer() public {
+        assertTrue(abi.decode(_transfer(alice, bob, 30e18), (bool)));
+        (uint256 s, uint256 h) = _balances(bob);
+        assertEq(h, 30e18);
+        assertEq(s, h);
+        _transfer(alice, bob, 0);
+        _transfer(alice, alice, 5e18); // to self
+        _transfer(alice, bob, 71e18); // InsufficientBalance
+        _transfer(bob, alice, 31e18);
+    }
+
+    function test_transferReceiverGuard() public {
+        _transfer(alice, address(0), 1);
+        _same(alice, abi.encodeCall(IVault.transferFrom, (alice, address(0), id, 1)));
+        // each vault rejects itself as receiver, with the same revert data
+        for (uint256 i; i < 2; i++) {
+            HuffSwapVault v = i == 0 ? sol : huff;
+            vm.startPrank(alice);
+            vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+            v.transfer(address(v), id, 1);
+            vm.expectRevert(VaultLedger.InvalidReceiver.selector);
+            v.transferFrom(alice, address(v), id, 1);
+            vm.stopPrank();
+        }
+    }
+
+    function test_transferFromOwnOperatorAndAllowance() public {
+        _transferFrom(alice, alice, bob, 1e18); // own funds
+        _transferFrom(bob, alice, carol, 1e18); // no permission: InsufficientPermission
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id, 10e18)));
+        _transferFrom(bob, alice, carol, 4e18);
+        assertEq(huff.allowance(alice, bob, id), 6e18);
+        assertEq(sol.allowance(alice, bob, id), 6e18);
+        _transferFrom(bob, alice, carol, 7e18); // allowance 6e18 < 7e18
+        _transferFrom(bob, alice, carol, 6e18); // exactly the allowance
+        assertEq(huff.allowance(alice, bob, id), 0);
+        _same(alice, abi.encodeCall(IVault.setOperator, (bob, true)));
+        _transferFrom(bob, alice, carol, 10e18); // operator
+        _same(alice, abi.encodeCall(IVault.setOperator, (bob, false)));
+        _transferFrom(bob, alice, carol, 1);
+    }
+
+    function test_transferFromMaxAllowanceNotSpent() public {
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id, type(uint256).max)));
+        _transferFrom(bob, alice, carol, 10e18);
+        assertEq(huff.allowance(alice, bob, id), type(uint256).max);
+        assertEq(sol.allowance(alice, bob, id), type(uint256).max);
+        _transferFrom(bob, alice, carol, 91e18); // InsufficientBalance, not permission
+    }
+
+    function test_allowanceIsPerIdAndSpender() public {
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id + 1, 10e18)));
+        _transferFrom(bob, alice, carol, 1); // other id approved only
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id, 10e18)));
+        _transferFrom(carol, alice, bob, 1); // other spender
+    }
+
+    function test_approve() public {
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id, 5)));
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id, 0)));
+        _same(alice, abi.encodeCall(IVault.approve, (bob, id, type(uint256).max)));
+        assertEq(huff.allowance(alice, bob, id), type(uint256).max);
+        assertTrue(abi.decode(_same(alice, abi.encodeCall(IVault.approve, (address(0), 0, 1))), (bool)));
+    }
+
+    function test_setOperator() public {
+        assertTrue(abi.decode(_same(alice, abi.encodeCall(IVault.setOperator, (bob, true))), (bool)));
+        assertTrue(huff.isOperator(alice, bob));
+        _same(alice, abi.encodeCall(IVault.setOperator, (bob, false)));
+        assertFalse(huff.isOperator(alice, bob));
+        // a bool above 1 reverts with empty data
+        (bool ok, bytes memory ret) =
+            address(huff).call(abi.encodeWithSelector(IVault.setOperator.selector, bob, uint256(2)));
+        assertFalse(ok);
+        assertEq(ret.length, 0);
+        _same(alice, abi.encodeWithSelector(IVault.setOperator.selector, bob, uint256(2)));
+        _same(alice, abi.encodeWithSelector(IVault.setOperator.selector, bob, type(uint256).max));
+    }
+
+    function test_dirtyAddressesRevertEmpty() public {
+        uint256 dirty = uint256(1) << 160 | uint160(bob);
+        _same(alice, abi.encodeWithSelector(IVault.transfer.selector, dirty, id, 1));
+        _same(alice, abi.encodeWithSelector(IVault.transferFrom.selector, dirty, bob, id, 1));
+        _same(alice, abi.encodeWithSelector(IVault.transferFrom.selector, alice, dirty, id, 1));
+        _same(alice, abi.encodeWithSelector(IVault.approve.selector, dirty, id, 1));
+        _same(alice, abi.encodeWithSelector(IVault.setOperator.selector, dirty, true));
+    }
+
+    function test_lockReleasedBetweenCalls() public {
+        TwoCalls tc = new TwoCalls();
+        // both vaults, two ledger calls in one transaction
+        deal(address(token), address(tc), 0);
+        tc.run(address(sol), id);
+        tc.run(address(huff), id);
+        assertEq(huff.balanceOf(address(tc), id), sol.balanceOf(address(tc), id));
+    }
+}
+
+/// Two ledger calls in one transaction: the second only works if the first released the lock.
+contract TwoCalls {
+    function run(address vault, uint256 id) external {
+        HuffSwapVault v = HuffSwapVault(vault);
+        v.approve(address(this), id, 1);
+        v.setOperator(address(this), true);
+        v.approve(address(this), id, 2);
+        v.transfer(address(0xbeef), id, 0);
     }
 }

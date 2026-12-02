@@ -76,7 +76,7 @@
     // approve(address,uint256,uint256)
     jt_19:
       0x426a8493 sub not_found jumpi
-      not_found jump
+      APPROVE()
 
     // balanceOf(address,uint256)
     jt_14:
@@ -121,7 +121,7 @@
     // setOperator(address,bool)
     jt_9:
       0x558a7297 sub not_found jumpi
-      not_found jump
+      SET_OPERATOR()
 
     // supportsInterface(bytes4)
     jt_31:
@@ -151,12 +151,12 @@
     // transfer(address,uint256,uint256)
     jt_20:
       0x095bcdb6 sub not_found jumpi
-      not_found jump
+      TRANSFER()
 
     // transferFrom(address,address,uint256,uint256)
     jt_27:
       0xfe99049a sub not_found jumpi
-      not_found jump
+      TRANSFER_FROM()
 
     // withdraw(address,uint256)
     jt_28:

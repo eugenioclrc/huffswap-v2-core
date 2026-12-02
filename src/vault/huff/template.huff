@@ -69,3 +69,37 @@
     0x24 0x1c revert
     ok:
 }
+
+/// Receiver guard: address(0) or the vault itself reverts InvalidReceiver().
+#define macro CHECK_RECEIVER() = takes(1) returns(0) {
+    // [receiver]
+    dup1 iszero bad jumpi
+    address eq iszero ok jumpi
+    bad:
+    0x1e4ec46b 0x00 mstore
+    0x04 0x1c revert
+    ok:
+}
+
+/// Spends the allowance of caller over sender's id unless caller is the sender, an operator, or holds the
+/// max allowance (not decremented). InsufficientPermission() when the allowance is below amount.
+#define macro AUTHORIZE() = takes(3) returns(0) {
+    // takes: [amount, id, sender]
+    dup1 caller eq skip jumpi
+    caller dup2 OPERATOR_SLOT() sload skip jumpi
+    dup2 caller dup3 ALLOWANCE_SLOT()      // [amount, id, sender, slot]
+    dup1 sload                             // [amount, id, sender, slot, allowed]
+    dup1 not iszero spent jumpi
+    dup5 dup2 lt iszero enough jumpi       // allowed < amount
+    0xdeda9030 0x00 mstore
+    0x04 0x1c revert
+    enough:
+    dup5 swap1 sub swap1 sstore            // allowance = allowed - amount
+    skip jump
+    spent:
+    pop pop
+    skip:
+    pop pop pop
+}
+
+
