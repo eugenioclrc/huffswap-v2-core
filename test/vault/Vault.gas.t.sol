@@ -7,6 +7,13 @@ import {deployPair} from "../Deploy.sol";
 import {ILPToken} from "src/interfaces/ILPToken.sol";
 import {IERC20} from "src/interfaces/IERC20.sol";
 import {HuffSwapVault} from "src/vault/HuffSwapVault.sol";
+import {IVault} from "./IVault.sol";
+
+/// snapshotState/revertToState (the deprecated snapshot/revertTo warn)
+interface VmState {
+    function snapshotState() external returns (uint256);
+    function revertToState(uint256) external returns (bool);
+}
 
 /// Trader contract. Gas is measured inside it so all arms pay the same call overhead.
 contract VaultBot {
@@ -95,6 +102,23 @@ contract VaultBot {
         vault.withdraw(token, amount);
         gasUsed = g - gasleft();
     }
+
+    /// Gas of one vault call, measured around the CALL alone: both implementations get the same calldata and
+    /// pay the same overhead. A revert is bubbled up.
+    function exec(bytes calldata data) external returns (uint256 gasUsed) {
+        address target = address(vault);
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            calldatacopy(ptr, data.offset, data.length)
+            let g := gas()
+            let ok := call(gas(), target, 0, ptr, data.length, 0, 0)
+            gasUsed := sub(g, gas())
+            if iszero(ok) {
+                returndatacopy(ptr, 0, returndatasize())
+                revert(ptr, returndatasize())
+            }
+        }
+    }
 }
 
 contract VaultGasTest is Test {
@@ -110,6 +134,12 @@ contract VaultGasTest is Test {
     address C; // A < B < C
     address[] huffPairs; // A/B, B/C
     address[] uniPairs; // A/B, B/C (Solidity UniswapV2Pair, control for the language difference)
+    // test_gasEveryFunction inputs, read in setUp: reading them in the test would warm the pools and pairs
+    uint256 quarterShares; // a quarter of the bot's A/B shares
+    uint256[2][] outsHuff1;
+    uint256[2][] outsUni1;
+    uint256[2][] outsHuff2;
+    uint256[2][] outsUni2;
 
     /// The implementation under test: the Solidity reference here, the Huff port in the *Huff subclass.
     function _deployVault() internal virtual returns (HuffSwapVault) {
@@ -162,6 +192,83 @@ contract VaultGasTest is Test {
         // warm the bot's share slot and both liquidity paths on A/B
         bot.addLiquidity(A, B, 1 ether, true);
         bot.addLiquidity(A, B, 1 ether, false);
+
+        // test_gasEveryFunction: this contract holds an internal A balance and lets the bot spend part of it
+        vault.deposit(A, 10 ether);
+        vault.approve(address(bot), uint256(uint160(A)), 10 ether);
+        quarterShares = vault.balanceOf(address(bot), uint256(_poolId(A, B))) / 4;
+        address[] memory oneHop = _path(A, B);
+        outsHuff1 = _v2Outs(oneHop, _slice(huffPairs, 1), AMOUNT_IN);
+        outsUni1 = _v2Outs(oneHop, _slice(uniPairs, 1), AMOUNT_IN);
+        outsHuff2 = _v2Outs(path, huffPairs, AMOUNT_IN);
+        outsUni2 = _v2Outs(path, uniPairs, AMOUNT_IN);
+    }
+
+    /// One row per external function of the implementation under test (forge test --mt test_gasEveryFunction
+    /// -vv; the same rows on VaultGasTest and VaultGasTestHuff). Plain rows measure the CALL into the vault
+    /// alone; "bot:" rows go through the bot's Solidity helpers like the Huff pair and UniswapV2 rows, so only
+    /// those compare with the pairs. Every row replays the post-setUp state from a snapshot and starts cold:
+    /// first access to the vault, the tokens, the pairs and every slot in the transaction. Swaps and liquidity
+    /// run 12 s after the last update (they pay the TWAP write) unless the row says "same block". Same caller
+    /// (the bot) for every row.
+    function test_gasEveryFunction() public {
+        uint256 idA = uint256(uint160(A));
+        bytes32 idAB = _poolId(A, B);
+        address[] memory oneHop = _path(A, B);
+        address[] memory twoHops = _path(A, B, C);
+        address me = address(this);
+        address b = address(bot);
+
+        // setUp's last swaps ran in this block: no TWAP write
+        uint256 t = block.timestamp;
+        _row("swapInternal 1 hop, same block", abi.encodeCall(IVault.swapInternal, (oneHop, AMOUNT_IN, 0, t)));
+        _row("swapInternal 2 hops, same block", abi.encodeCall(IVault.swapInternal, (twoHops, AMOUNT_IN, 0, t)));
+
+        vm.warp(block.timestamp + 12);
+        t = block.timestamp;
+        _row("swapInternal 1 hop", abi.encodeCall(IVault.swapInternal, (oneHop, AMOUNT_IN, 0, t)));
+        _row("swapInternal 2 hops", abi.encodeCall(IVault.swapInternal, (twoHops, AMOUNT_IN, 0, t)));
+        _row("swapInternal 1 hop, B to A", abi.encodeCall(IVault.swapInternal, (_path(B, A), AMOUNT_IN, 0, t)));
+        _row("swapInternal 2 hops, C to A", abi.encodeCall(IVault.swapInternal, (_path(C, B, A), AMOUNT_IN, 0, t)));
+        _row("swapExactIn 1 hop", abi.encodeCall(IVault.swapExactIn, (oneHop, AMOUNT_IN, 0, b, t)));
+        _row("swapExactIn 2 hops", abi.encodeCall(IVault.swapExactIn, (twoHops, AMOUNT_IN, 0, b, t)));
+        _row("swapToInternal 1 hop", abi.encodeCall(IVault.swapToInternal, (oneHop, AMOUNT_IN, 0, t)));
+        _row("swapToInternal 2 hops", abi.encodeCall(IVault.swapToInternal, (twoHops, AMOUNT_IN, 0, t)));
+        _row("swapFromInternal 1 hop", abi.encodeCall(IVault.swapFromInternal, (oneHop, AMOUNT_IN, 0, b, t)));
+        _row("swapFromInternal 2 hops", abi.encodeCall(IVault.swapFromInternal, (twoHops, AMOUNT_IN, 0, b, t)));
+        // through the bot's Solidity helpers, like the pair rows: these two columns compare with each other
+        _botRow("bot: swapInternal 1 hop", oneHop, false);
+        _botRow("bot: swapInternal 2 hops", twoHops, false);
+        _botRow("bot: swapExactIn 1 hop", oneHop, true);
+        _botRow("bot: swapExactIn 2 hops", twoHops, true);
+        _pairRow("bot: pair Huff 1 hop", _slice(huffPairs, 1), outsHuff1);
+        _pairRow("bot: pair UniV2 1 hop", _slice(uniPairs, 1), outsUni1);
+        _pairRow("bot: pair Huff 2 hops", huffPairs, outsHuff2);
+        _pairRow("bot: pair UniV2 2 hops", uniPairs, outsUni2);
+
+        _row("addLiquidity", abi.encodeCall(IVault.addLiquidity, (A, B, AMOUNT_IN, AMOUNT_IN, 0, 0, t)));
+        _row("addLiquidityInternal", abi.encodeCall(IVault.addLiquidityInternal, (A, B, AMOUNT_IN, AMOUNT_IN, 0, 0, t)));
+        _row("removeLiquidity", abi.encodeCall(IVault.removeLiquidity, (A, B, quarterShares, 0, 0, t)));
+        _row("removeLiquidityInternal", abi.encodeCall(IVault.removeLiquidityInternal, (A, B, quarterShares, 0, 0, t)));
+
+        _row("deposit", abi.encodeCall(IVault.deposit, (A, AMOUNT_IN)));
+        _row("withdraw", abi.encodeCall(IVault.withdraw, (C, AMOUNT_IN)));
+        _row("transfer", abi.encodeCall(IVault.transfer, (me, idA, AMOUNT_IN))); // both balances non-zero
+        _row("transferFrom", abi.encodeCall(IVault.transferFrom, (me, b, idA, AMOUNT_IN))); // spends an allowance
+        _row("approve", abi.encodeCall(IVault.approve, (me, idA, AMOUNT_IN))); // zero to non-zero
+        _row("setOperator", abi.encodeCall(IVault.setOperator, (me, true))); // zero to non-zero
+
+        _row("balanceOf", abi.encodeCall(IVault.balanceOf, (b, idA)));
+        _row("allowance", abi.encodeCall(IVault.allowance, (me, b, idA)));
+        _row("isOperator", abi.encodeCall(IVault.isOperator, (b, me)));
+        _row("totalSupply", abi.encodeCall(IVault.totalSupply, (uint256(idAB))));
+        _row("pools", abi.encodeCall(IVault.pools, (idAB)));
+        _row("oracles", abi.encodeCall(IVault.oracles, (idAB)));
+        _row("poolId", abi.encodeCall(IVault.poolId, (A, B)));
+        _row("supportsInterface", abi.encodeCall(IVault.supportsInterface, (bytes4(0x0f632fb3))));
+        _row("MINIMUM_LIQUIDITY", abi.encodeCall(IVault.MINIMUM_LIQUIDITY, ()));
+
+        emit log_named_uint("runtime size (bytes)", address(vault).code.length);
     }
 
     function test_gasComparison() public {
@@ -215,6 +322,31 @@ contract VaultGasTest is Test {
     }
 
     // ---- helpers ----
+
+    function _row(string memory name, bytes memory data) internal {
+        uint256 snap = VmState(address(vm)).snapshotState();
+        uint256 gasUsed = bot.exec(data);
+        VmState(address(vm)).revertToState(snap);
+        emit log_named_uint(name, gasUsed);
+    }
+
+    function _botRow(string memory name, address[] memory path, bool exactIn) internal {
+        uint256 snap = VmState(address(vm)).snapshotState();
+        (uint256 gasUsed,) = exactIn ? bot.vaultSwapExactIn(path, AMOUNT_IN) : bot.vaultSwapInternal(path, AMOUNT_IN);
+        VmState(address(vm)).revertToState(snap);
+        emit log_named_uint(name, gasUsed);
+    }
+
+    function _pairRow(string memory name, address[] memory pairs, uint256[2][] memory outs) internal {
+        uint256 snap = VmState(address(vm)).snapshotState();
+        uint256 gasUsed = bot.v2Swap(A, AMOUNT_IN, pairs, outs);
+        VmState(address(vm)).revertToState(snap);
+        emit log_named_uint(name, gasUsed);
+    }
+
+    function _poolId(address token0, address token1) internal pure returns (bytes32) {
+        return keccak256(abi.encode(token0, token1));
+    }
 
     function _v2(address[] memory path, address[] memory pairs) internal returns (uint256) {
         vm.warp(block.timestamp + 12); // every arm pays the TWAP write
