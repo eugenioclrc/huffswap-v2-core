@@ -102,4 +102,39 @@
     pop pop pop
 }
 
+/// First mint or not: [supply]. Each branch leaves the shares to mint in the frame (0x160).
+#define macro FIRST_OR_NEXT() = takes(1) returns(0) {
+    iszero first jumpi
+    _MINT_NEXT()
+    done jump
+    first:
+    _MINT_FIRST()
+    done:
+}
 
+/// Re-pairs the received amounts unless skip: [skip]
+#define macro REPAIR_UNLESS() = takes(1) returns(0) {
+    skip jumpi
+    _REPAIR()
+    skip:
+}
+
+/// Credits the unpaired rest of a pull and emits its Transfer, unless there is none: [excess, token]
+#define macro CREDIT_EXCESS_IF_ANY() = takes(2) returns(0) {
+    dup1 iszero none jumpi
+    _CREDIT_EXCESS()
+    done jump
+    none:
+    pop pop
+    done:
+}
+
+/// Accumulates the price oracles when cond (time passed and both old reserves are set): [cond, elapsed]
+#define macro TWAP_IF() = takes(2) returns(0) {
+    iszero none jumpi
+    _TWAP()
+    done jump
+    none:
+    pop
+    done:
+}

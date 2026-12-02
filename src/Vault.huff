@@ -61,12 +61,12 @@
     // addLiquidity(address,address,uint256,uint256,uint256,uint256,uint256)
     jt_16:
       0x7ae06e58 sub not_found jumpi
-      not_found jump
+      ADD_LIQUIDITY()
 
     // addLiquidityInternal(address,address,uint256,uint256,uint256,uint256,uint256)
     jt_17:
       0x99003b24 sub not_found jumpi
-      not_found jump
+      ADD_LIQUIDITY_INTERNAL()
 
     // allowance(address,address,uint256)
     jt_8:
@@ -111,12 +111,12 @@
     // removeLiquidity(address,address,uint256,uint256,uint256,uint256)
     jt_3:
       0x44483d53 sub not_found jumpi
-      not_found jump
+      REMOVE_LIQUIDITY()
 
     // removeLiquidityInternal(address,address,uint256,uint256,uint256,uint256)
     jt_4:
       0x060efbb8 sub not_found jumpi
-      not_found jump
+      REMOVE_LIQUIDITY_INTERNAL()
 
     // setOperator(address,bool)
     jt_9:

@@ -1,0 +1,273 @@
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
+extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)
+extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
+extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
+extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
+extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
+extern TERNARY() stack(3, 1)
+extern SQRT() stack(1, 1)
+extern MIN() stack(2, 1)
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
+extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)
+extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
+extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
+extern _EMIT_TRANSFER() stack(4, 0) writes(MEMORY, RECEIPT_LOGS)
+extern FIRST_OR_NEXT() stack(1, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern REPAIR_UNLESS() stack(1, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern CREDIT_EXCESS_IF_ANY() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern TWAP_IF() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
+
+const MASK112
+const SYNC_EVENT
+const MINT_EVENT
+const BURN_EVENT
+const MINIMUM_LIQUIDITY
+
+// Per-call frame, in memory above the 0x00..0x7f scratch the token calls and hashes use:
+//   0x80 pool id      0xa0 reserve0   0xc0 reserve1   0xe0 blockTimestampLast   0x100 totalSupply
+//   0x120 amount0     0x140 amount1   0x160 shares
+// Pool record at slot id, price0/price1 at id + 1 / id + 2, totalSupply at id + 3 (see template.huff).
+
+fn _SORTED_POOL_ID(token0, token1) -> (id) {
+    // UnsortedTokens() = 0x8c8854ea: token0 >= token1 or token0 == 0
+    REQUIRE<0x8c8854ea>(and(lt(token0, token1), lt(0x00, token0)))
+    mstore(0x00, token0)
+    mstore(0x20, token1)
+    id = sha3(0x00, 0x40)
+}
+
+fn _LOAD_POOL(id) -> () {
+    packed = sload(id)
+    mstore(0x80, id)
+    mstore(0xa0, and(packed, MASK112))
+    mstore(0xc0, and(shr(0x70, packed), MASK112))
+    mstore(0xe0, shr(0xe0, packed))
+    mstore(0x100, sload(add(id, 0x03)))
+}
+
+fn _OPTIMAL(desired0, desired1, out) -> () {
+    reserve0 = mload(0xa0)
+    reserve1 = mload(0xc0)
+    supply = mload(0x100)
+    amount1Optimal = div(mul(desired0, reserve1), reserve0)
+    useFirst = or(iszero(supply), iszero(gt(amount1Optimal, desired1)))
+    mstore(out, TERNARY(desired0, useFirst, div(mul(desired1, reserve0), reserve1)))
+    mstore(add(out, 0x20), TERNARY(amount1Optimal, and(useFirst, lt(0x00, supply)), desired1))
+}
+
+fn _ADD_PREPARE(token0, token1, desired0, desired1) -> () {
+    // Overflow() = 0x35278d12: either desired above uint112
+    REQUIRE<0x35278d12>(iszero(gt(or(desired0, desired1), MASK112)))
+    id = _SORTED_POOL_ID(token0, token1)
+    _LOAD_POOL(id)
+    _OPTIMAL(desired0, desired1, 0x120)
+    // InsufficientAmount0() = 0x7a1689ac, InsufficientAmount1() = 0x79d1b9c9
+    REQUIRE<0x7a1689ac>(iszero(lt(mload(0x120), calldataload(0x84))))
+    REQUIRE<0x79d1b9c9>(iszero(lt(mload(0x140), calldataload(0xa4))))
+}
+
+fn _PULL_PAIRED(token0, token1) -> () {
+    amount0 = mload(0x120)
+    amount1 = mload(0x140)
+    received0 = _PULL(token0, amount0)
+    received1 = _PULL(token1, amount1)
+    mstore(0x120, received0)
+    mstore(0x140, received1)
+    skip = or(iszero(mload(0x100)), and(eq(received0, amount0), eq(received1, amount1)))
+    REPAIR_UNLESS(skip)
+}
+
+fn _MULC(x, y) -> (z) {
+    z = mul(x, y)
+    PANIC_IF<0x11>(mul(y, iszero(eq(div(z, y), x))))
+}
+
+fn _CREDIT_EXCESS(excess, token) -> () {
+    _CREDIT(caller(), token, excess)
+    // Transfer(caller, address(0), caller, tokenId, excess)
+    _EMIT_TRANSFER(0x00, caller(), token, excess)
+}
+
+fn _REPAIR() -> () {
+    received0 = mload(0x120)
+    received1 = mload(0x140)
+    _OPTIMAL(received0, received1, 0x120)
+    paired0 = mload(0x120)
+    paired1 = mload(0x140)
+    REQUIRE<0x7a1689ac>(iszero(lt(paired0, calldataload(0x84))))
+    REQUIRE<0x79d1b9c9>(iszero(lt(paired1, calldataload(0xa4))))
+    CREDIT_EXCESS_IF_ANY(sub(received0, paired0), calldataload(0x04))
+    CREDIT_EXCESS_IF_ANY(sub(received1, paired1), calldataload(0x24))
+}
+
+fn _MINT_FIRST() -> () {
+    id = mload(0x80)
+    // PoolIdCollision() = 0xea27a58b: uint256(id) <= type(uint160).max
+    REQUIRE<0xea27a58b>(gt(id, 0xffffffffffffffffffffffffffffffffffffffff))
+    root = SQRT(mul(mload(0x120), mload(0x140)))
+    // InsufficientLiquidityMinted() = 0xd226f9d4
+    REQUIRE<0xd226f9d4>(gt(root, MINIMUM_LIQUIDITY))
+    mstore(0x160, sub(root, MINIMUM_LIQUIDITY))
+    sstore(add(id, 0x03), MINIMUM_LIQUIDITY)
+    _CREDIT(0x00, id, MINIMUM_LIQUIDITY)
+    _EMIT_TRANSFER(0x00, 0x00, id, MINIMUM_LIQUIDITY)
+}
+
+fn _MINT_NEXT() -> () {
+    supply = mload(0x100)
+    // the reference multiplies with checked arithmetic
+    shares0 = div(_MULC(mload(0x120), supply), mload(0xa0))
+    shares1 = div(_MULC(mload(0x140), supply), mload(0xc0))
+    shares = MIN(shares0, shares1)
+    REQUIRE<0xd226f9d4>(shares)
+    mstore(0x160, shares)
+}
+
+fn _MINT_TAIL() -> () {
+    id = mload(0x80)
+    shares = mload(0x160)
+    slot = add(id, 0x03)
+    supply = sload(slot)
+    updated = add(supply, shares)
+    PANIC_IF<0x11>(lt(updated, supply))
+    sstore(slot, updated)
+    _CREDIT(caller(), id, shares)
+    _EMIT_TRANSFER(0x00, caller(), id, shares)
+}
+
+fn _MINT_SHARES() -> () {
+    FIRST_OR_NEXT(mload(0x100))
+    _MINT_TAIL()
+}
+
+fn _TWAP(elapsed) -> () {
+    id = mload(0x80)
+    reserve0 = mload(0xa0)
+    reserve1 = mload(0xc0)
+    slot0 = add(id, 0x01)
+    slot1 = add(id, 0x02)
+    sstore(slot0, add(sload(slot0), mul(div(shl(0x70, reserve1), reserve0), elapsed)))
+    sstore(slot1, add(sload(slot1), mul(div(shl(0x70, reserve0), reserve1), elapsed)))
+}
+
+fn _UPDATE_POOL(balance0, balance1) -> () {
+    // Overflow() = 0x35278d12
+    REQUIRE<0x35278d12>(iszero(gt(or(balance0, balance1), MASK112)))
+    id = mload(0x80)
+    // uint32 arithmetic: the elapsed time wraps mod 2^32
+    elapsed = and(sub(timestamp(), mload(0xe0)), 0xffffffff)
+    TWAP_IF(and(lt(0x00, elapsed), lt(0x00, mul(mload(0xa0), mload(0xc0)))), elapsed)
+    // shl by 224 keeps the low 32 bits of the timestamp
+    sstore(id, or(balance0, or(shl(0x70, balance1), shl(0xe0, timestamp()))))
+    mstore(0x00, balance0)
+    mstore(0x20, balance1)
+    log2(0x00, 0x40, SYNC_EVENT, id)
+}
+
+fn _FINISH_ADD() -> () {
+    _MINT_SHARES()
+    amount0 = mload(0x120)
+    amount1 = mload(0x140)
+    // reserves and amounts are uint112: the sums cannot wrap
+    _UPDATE_POOL(add(mload(0xa0), amount0), add(mload(0xc0), amount1))
+    mstore(0x00, amount0)
+    mstore(0x20, amount1)
+    mstore(0x40, mload(0x160))
+    log3(0x00, 0x60, MINT_EVENT, mload(0x80), caller())
+    UNLOCK()
+    return(0x00, 0x60)
+}
+
+/// amount = shares * reserve / supply for both sides, checked, then the zero and min checks.
+fn _REMOVE_AMOUNTS(shares, min0, min1) -> () {
+    supply = mload(0x100)
+    // InsufficientLiquidityBurned() = 0x749383ad
+    REQUIRE<0x749383ad>(supply)
+    amount0 = div(_MULC(shares, mload(0xa0)), supply)
+    amount1 = div(_MULC(shares, mload(0xc0)), supply)
+    mstore(0x120, amount0)
+    mstore(0x140, amount1)
+    REQUIRE<0x749383ad>(and(lt(0x00, amount0), lt(0x00, amount1)))
+    REQUIRE<0x7a1689ac>(iszero(lt(amount0, min0)))
+    REQUIRE<0x79d1b9c9>(iszero(lt(amount1, min1)))
+}
+
+fn _BURN(id, shares) -> () {
+    _DEBIT(caller(), id, shares)
+    // the debit succeeded, so shares <= the caller's balance <= totalSupply (every credit of this id raised
+    // it): no underflow, and amountN <= reserveN
+    sstore(add(id, 0x03), sub(mload(0x100), shares))
+    // Transfer(caller, caller, address(0), id, shares)
+    _EMIT_TRANSFER(caller(), 0x00, id, shares)
+    amount0 = mload(0x120)
+    amount1 = mload(0x140)
+    _UPDATE_POOL(sub(mload(0xa0), amount0), sub(mload(0xc0), amount1))
+    mstore(0x00, amount0)
+    mstore(0x20, amount1)
+    mstore(0x40, shares)
+    log3(0x00, 0x60, BURN_EVENT, id, caller())
+}
+
+/// Burns the caller's shares of the pool and updates it; leaves amount0/amount1 in the frame.
+fn _REMOVE(token0, token1, shares, min0, min1) -> () {
+    id = _SORTED_POOL_ID(token0, token1)
+    _LOAD_POOL(id)
+    _REMOVE_AMOUNTS(shares, min0, min1)
+    _BURN(id, shares)
+}
+
+fn _RETURN_AMOUNTS() -> () {
+    mstore(0x00, mload(0x120))
+    mstore(0x20, mload(0x140))
+    UNLOCK()
+    return(0x00, 0x40)
+}
+
+fn ADD_LIQUIDITY() -> () {
+    // the decoder's checks, in the decoder's order: length, then clean addresses
+    REVERT_EMPTY_IF(lt(calldatasize(), 0xe4))
+    token0 = CALLDATA_ADDRESS<0x04>()
+    token1 = CALLDATA_ADDRESS<0x24>()
+    LOCK()
+    // Expired() = 0x203d82d8
+    REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xc4))))
+    _ADD_PREPARE(token0, token1, calldataload(0x44), calldataload(0x64))
+    _PULL_PAIRED(token0, token1)
+    _FINISH_ADD()
+}
+
+fn ADD_LIQUIDITY_INTERNAL() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0xe4))
+    token0 = CALLDATA_ADDRESS<0x04>()
+    token1 = CALLDATA_ADDRESS<0x24>()
+    LOCK()
+    REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xc4))))
+    _ADD_PREPARE(token0, token1, calldataload(0x44), calldataload(0x64))
+    _DEBIT(caller(), token0, mload(0x120))
+    _DEBIT(caller(), token1, mload(0x140))
+    _FINISH_ADD()
+}
+
+fn REMOVE_LIQUIDITY() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0xc4))
+    token0 = CALLDATA_ADDRESS<0x04>()
+    token1 = CALLDATA_ADDRESS<0x24>()
+    LOCK()
+    REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xa4))))
+    _REMOVE(token0, token1, calldataload(0x44), calldataload(0x64), calldataload(0x84))
+    ERC20_TRANSFER(token0, caller(), mload(0x120))
+    ERC20_TRANSFER(token1, caller(), mload(0x140))
+    _RETURN_AMOUNTS()
+}
+
+fn REMOVE_LIQUIDITY_INTERNAL() -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), 0xc4))
+    token0 = CALLDATA_ADDRESS<0x04>()
+    token1 = CALLDATA_ADDRESS<0x24>()
+    LOCK()
+    REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xa4))))
+    _REMOVE(token0, token1, calldataload(0x44), calldataload(0x64), calldataload(0x84))
+    _CREDIT(caller(), token0, mload(0x120))
+    _CREDIT(caller(), token1, mload(0x140))
+    _RETURN_AMOUNTS()
+}
