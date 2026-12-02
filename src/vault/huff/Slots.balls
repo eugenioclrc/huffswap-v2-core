@@ -1,13 +1,51 @@
+// Slots.balls: storage slots of the three ledger mappings of src/vault/VaultLedger.sol, which in the
+// reference are
+//     mapping(address owner => mapping(uint256 id => uint256)) balanceOf;
+//     mapping(address owner => mapping(address spender => mapping(uint256 id => uint256))) allowance;
+//     mapping(address owner => mapping(address spender => bool)) isOperator;
+// The slots are NOT Solidity's mapping layout (that would nest one keccak per level): each entry is a
+// single keccak of a tagged preimage. Only the values the getters return match the reference; the slot
+// numbers do not. The full storage map is in the header of template.huff.
+// Notation: a | b is bitwise or, a . b is the concatenation of two 32-byte words.
+//
+// Used by Ledger.balls (_CREDIT, _DEBIT, APPROVE, SET_OPERATOR), Views.balls (the getters) and the
+// hand-written AUTHORIZE macro in template.huff. Ledger.balls and Views.balls declare them as externs that
+// write MEMORY, so the scheduler keeps them ordered against other memory writes.
+// The tags are constants defined in template.huff:
+//     BALANCE_TAG = 1 << 160, ALLOWANCE_TAG = 2 << 160, OPERATOR_TAG = 3 << 160
+//
+// Why the tags: three families of keccak slots in this contract hash a 64-byte preimage, a balance
+// (owner, id), an operator flag (owner, spender) and a pool, poolId = keccak(token0 . token1). Without a tag,
+// balanceOf[token0][uint160(token1)] and the pool (token0, token1) would share a slot, and so would
+// balanceOf[owner][uint160(spender)] and isOperator[owner][spender]. The tag sits in bits 160..161 of the
+// first word, above any address, so each family's first word lies in its own range: [0, 2^160) for pools,
+// [1 << 160, 2 << 160) for balances, [3 << 160, 4 << 160) for operators. The allowance preimage is 96
+// bytes and can't meet the others anyway; its tag only keeps the scheme uniform.
+//
+// Precondition: owner has clean upper 96 bits, so or(owner, TAG) is owner + TAG. Every caller passes
+// caller(), 0 (the MINIMUM_LIQUIDITY lock in Liquidity.balls) or an address its decoder already checked.
+//
+// Calling convention (for hand-written callers such as AUTHORIZE): the first argument is on top of the
+// stack. Stack lists are written bottom to top, top on the right, as in the generated .huff:
+// BALANCE_SLOT takes [id, owner] (owner on top) and leaves [slot].
+// Scratch memory: 0x00..0x3f (BALANCE_SLOT, OPERATOR_SLOT) or 0x00..0x5f (ALLOWANCE_SLOT) are overwritten.
+// No revert, no storage access.
+
 const BALANCE_TAG
 const ALLOWANCE_TAG
 const OPERATOR_TAG
 
+/// Slot of balanceOf[owner][id]: keccak(owner | BALANCE_TAG . id).
+/// In: owner (clean address), id (any uint256: a token address for token balances, a poolId for LP shares).
+/// Out: the slot. Writes scratch 0x00..0x3f.
 fn BALANCE_SLOT(owner, id) -> (slot) {
     mstore(0x00, or(owner, BALANCE_TAG))
     mstore(0x20, id)
     slot = sha3(0x00, 0x40)
 }
 
+/// Slot of allowance[owner][spender][id]: keccak(owner | ALLOWANCE_TAG . spender . id).
+/// In: owner (clean address), spender, id. Out: the slot. Writes scratch 0x00..0x5f.
 fn ALLOWANCE_SLOT(owner, spender, id) -> (slot) {
     mstore(0x00, or(owner, ALLOWANCE_TAG))
     mstore(0x20, spender)
@@ -15,6 +53,8 @@ fn ALLOWANCE_SLOT(owner, spender, id) -> (slot) {
     slot = sha3(0x00, 0x60)
 }
 
+/// Slot of isOperator[owner][spender]: keccak(owner | OPERATOR_TAG . spender).
+/// In: owner (clean address), spender. Out: the slot. Writes scratch 0x00..0x3f.
 fn OPERATOR_SLOT(owner, spender) -> (slot) {
     mstore(0x00, or(owner, OPERATOR_TAG))
     mstore(0x20, spender)
