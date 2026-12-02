@@ -59,6 +59,16 @@
     <off> LOAD_ADDRESS()
 }
 
+/// Reentrancy guard of a function that makes no external call: nothing can re-enter it while it runs, so it
+/// only refuses to start inside another locked call (Reentrancy(), like LOCK). Setting and clearing the
+/// transient lock around it would be invisible: no other code runs in between, and the slot ends at 0 either way.
+#define macro CHECK_UNLOCKED() = takes(0) returns(0) {
+    [LOCKED_SLOT] tload iszero ok jumpi
+    0xab143c06 0x00 mstore // `Reentrancy()`.
+    0x04 0x1c revert
+    ok:
+}
+
 /// Runs the hops of the path from the calldata position of path[0] to that of the last element:
 /// [amountIn, last, pos] -> [amountOut]. Each hop reads path[i + 1], so the loop ends once pos reaches last.
 #define macro HOPS() = takes(3) returns(1) {

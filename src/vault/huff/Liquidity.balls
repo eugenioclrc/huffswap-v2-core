@@ -2,6 +2,7 @@ extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
 extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
+extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
 extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern TERNARY() stack(3, 1)
@@ -175,6 +176,7 @@ fn _UPDATE_POOL(balance0, balance1) -> () {
     log2(0x00, 0x40, SYNC_EVENT, id)
 }
 
+/// Mints the shares, updates the pool and emits Mint; leaves (amount0, amount1, shares) at 0x00 to return.
 fn _FINISH_ADD() -> () {
     _MINT_SHARES()
     amount0 = mload(0x120)
@@ -185,8 +187,6 @@ fn _FINISH_ADD() -> () {
     mstore(0x20, amount1)
     mstore(0x40, mload(0x160))
     log3(0x00, 0x60, MINT_EVENT, mload(0x80), caller())
-    UNLOCK()
-    return(0x00, 0x60)
 }
 
 /// amount = shares * reserve / supply for both sides, checked, then the zero and min checks.
@@ -230,7 +230,6 @@ fn _REMOVE(token0, token1, shares, min0, min1) -> () {
 fn _RETURN_AMOUNTS() -> () {
     mstore(0x00, mload(0x120))
     mstore(0x20, mload(0x140))
-    UNLOCK()
     return(0x00, 0x40)
 }
 
@@ -245,18 +244,22 @@ fn ADD_LIQUIDITY() -> () {
     _ADD_PREPARE(token0, token1, calldataload(0x44), calldataload(0x64))
     _PULL_PAIRED(token0, token1)
     _FINISH_ADD()
+    UNLOCK()
+    return(0x00, 0x60)
 }
 
 fn ADD_LIQUIDITY_INTERNAL() -> () {
     REVERT_EMPTY_IF(lt(calldatasize(), 0xe4))
     token0 = CALLDATA_ADDRESS<0x04>()
     token1 = CALLDATA_ADDRESS<0x24>()
-    LOCK()
+    // no external call: the lock is only checked (see CHECK_UNLOCKED)
+    CHECK_UNLOCKED()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xc4))))
     _ADD_PREPARE(token0, token1, calldataload(0x44), calldataload(0x64))
     _DEBIT(caller(), token0, mload(0x120))
     _DEBIT(caller(), token1, mload(0x140))
     _FINISH_ADD()
+    return(0x00, 0x60)
 }
 
 fn REMOVE_LIQUIDITY() -> () {
@@ -268,6 +271,7 @@ fn REMOVE_LIQUIDITY() -> () {
     _REMOVE(token0, token1, calldataload(0x44), calldataload(0x64), calldataload(0x84))
     ERC20_TRANSFER(token0, caller(), mload(0x120))
     ERC20_TRANSFER(token1, caller(), mload(0x140))
+    UNLOCK()
     _RETURN_AMOUNTS()
 }
 
@@ -275,7 +279,8 @@ fn REMOVE_LIQUIDITY_INTERNAL() -> () {
     REVERT_EMPTY_IF(lt(calldatasize(), 0xc4))
     token0 = CALLDATA_ADDRESS<0x04>()
     token1 = CALLDATA_ADDRESS<0x24>()
-    LOCK()
+    // no external call: the lock is only checked (see CHECK_UNLOCKED)
+    CHECK_UNLOCKED()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xa4))))
     _REMOVE(token0, token1, calldataload(0x44), calldataload(0x64), calldataload(0x84))
     _CREDIT(caller(), token0, mload(0x120))

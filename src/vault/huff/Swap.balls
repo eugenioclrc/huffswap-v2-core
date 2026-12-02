@@ -1,6 +1,7 @@
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
+extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
 extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)
@@ -147,7 +148,8 @@ fn _FINISH(amountOut) -> () {
 fn SWAP_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     lastPos = _DECODE_PATH(0x84, firstPos)
-    LOCK()
+    // no external call: the lock is only checked (see CHECK_UNLOCKED)
+    CHECK_UNLOCKED()
     _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)
@@ -155,7 +157,8 @@ fn SWAP_INTERNAL() -> () {
     REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
     // the last element was checked by the last hop
     _CREDIT(caller(), calldataload(lastPos), amountOut)
-    _FINISH(amountOut)
+    mstore(0x00, amountOut)
+    return(0x00, 0x20)
 }
 
 fn SWAP_TO_INTERNAL() -> () {
