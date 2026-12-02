@@ -56,14 +56,15 @@
     jt_24 not_found jt_26 jt_27 jt_28 jt_29 not_found jt_31
 }
 
-/// Entry point: routes the call to its function body (jt_N is bucket N; the targets follow the function
-/// table's order). Every body ends in return, stop or revert, so no target falls through to the next.
+/// Entry point: routes the call to its function body (jt_N is bucket N; swapInternalJump comes first, then the
+/// jt_N targets in the function table's order). Every body ends in return, stop or revert, so no target falls
+/// through to the next.
 #define macro MAIN() = takes(0) returns(0) {
     0x00 calldataload 0xe0 shr                 // [sig]
     dup1 0xa241de99 eq swapInternalJump jumpi
     dup1 0x0df3 mul 0x1c shr 0x3e and          // [sig, (((sig * 3571) >> 29) & 31) * 2]
     __tablestart(VAULT_DISPATCH) add           // [sig, ptr]
-    0x02 swap1 0x1e codecopy                   // mem[0x1e..0x20] = label (fresh memory, so mload(0) == label)
+    0x02 swap1 0x1e codecopy                   // mem[0x1e..0x1f] = label (fresh memory, so mload(0) == label)
     0x00 mload jump
 
     not_found:

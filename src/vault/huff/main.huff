@@ -20,15 +20,18 @@
 ///      sources and this file, never the output.
 ///
 ///      Build and test
-///        bash build.sh                          regenerates the .huff files (BALLS 0.0.4), assembles
-///                                               main.huff and checks the dispatcher's hash (see Vault.huff);
-///                                               it also rebuilds the pair (pair.bytecode, src/Factory.sol)
+///        bash build.sh                          regenerates the .huff files, assembles main.huff and
+///                                               checks the dispatcher's hash (see Vault.huff)
 ///        hnc -e cancun -b src/Vault.huff        the deploy bytecode (no constructor arguments)
 ///        forge test                             the tests compile src/Vault.huff with hnc via ffi (test/Deploy.sol)
 ///        forge test --mc VaultGasTestHuff -vv   gas of every function
 ///      test/vault/Huff*.t.sol rerun the Solidity suites against the Huff build and send the same calls to both
 ///      vaults, asserting the same success, return or revert data and logs; test/invariant/VaultEquivalence.t.sol
 ///      does the same under random call sequences.
+///      build.sh regenerates every BALLS target in the repo, not only the vault: src/libraries, ERC165, ERC20,
+///      ERC1363 and the pair (pair.bytecode, src/Factory.sol). With a BALLS version other than the one the
+///      committed files were built with, it rewrites some of them with diffs unrelated to the vault; restore
+///      those with git checkout (for instance `git checkout -- pair.bytecode src/ERC1363 src/Factory.sol`).
 ///
 ///      Storage layout. It is not the reference's (Solidity mappings): only what the getters return matches,
 ///      for every real pool and account (see the ponytail note below).
@@ -45,9 +48,9 @@
 ///      reverts PoolIdCollision() when poolId <= type(uint160).max, so an LP id never equals a token id.
 ///      ponytail: pools(id) / oracles(id) / totalSupply(id) read raw slots, so for an id that is no pool they
 ///      can return another family's word where the reference returns 0. No write path takes a raw id.
-///      Reentrancy lock: transient slot LOCKED_SLOT (0), where the reference uses keccak256("huffswap.vault.lock")
-///      - 1. Transient storage is private to the contract and cleared after the transaction: the slot number
-///      cannot be observed.
+///      Reentrancy lock: transient slot LOCKED_SLOT (0), where the reference uses
+///      keccak256("huffswap.vault.lock") - 1. Transient storage is private to the contract and cleared after
+///      the transaction: the slot number cannot be observed.
 ///
 ///      Memory: 0x00..0x7f is scratch (slot preimages, token calls, event data, return data). Liquidity.balls
 ///      keeps a per-call frame at 0x80..0x17f (pool id, reserves, timestamp, supply, amounts, shares).
@@ -68,7 +71,8 @@
 #define constant ALLOWANCE_TAG = 0x20000000000000000000000000000000000000000
 #define constant OPERATOR_TAG = 0x30000000000000000000000000000000000000000
 #define constant MASK112 = 0xffffffffffffffffffffffffffff // type(uint112).max: reserves and swap amounts
-#define constant HIGH96 = 0xffffffffffffffffffffffff0000000000000000000000000000000000000000 // the bits above an address
+// The bits above an address
+#define constant HIGH96 = 0xffffffffffffffffffffffff0000000000000000000000000000000000000000
 #define constant MINIMUM_LIQUIDITY = 0x3e8 // 1000 shares locked on address(0) by a pool's first mint
 // supportsInterface ids, left-aligned as a bytes4 argument sits in calldata
 #define constant IID_ERC6909 = 0x0f632fb300000000000000000000000000000000000000000000000000000000
@@ -83,8 +87,9 @@
 #define event Sync(bytes32 indexed poolId, uint112 reserve0, uint112 reserve1)
 #define event Swap(bytes32 indexed poolId, address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out)
 
-// Their topic0 as literals, keccak256 of each signature above: the BALLS sources take them as constants and
-// cannot call __EVENT_HASH. The equivalence tests compare the vault's logs with the reference's.
+// Their topic0 as literals, keccak256 of each signature above: the vault's BALLS sources use them as constants
+// (build.sh's [NAME] -> __EVENT_HASH substitution, used for the tokens and the pair, is not applied to the
+// vault). The equivalence tests compare the vault's logs with the reference's.
 #define constant TRANSFER_EVENT = 0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859
 #define constant OPERATOR_SET_EVENT = 0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267
 #define constant APPROVAL_EVENT = 0xb3fd5071835887567a0671151121894ddccc2842f1d10bedad13e0d17cace9a7
@@ -113,9 +118,10 @@
 }
 
 /// Reverts with empty data when cond is non-zero, the way Solidity's ABI decoder rejects calldata. Every
-/// function that takes arguments ors all of its decoder checks into one cond: calldata shorter than its static head, an address
-/// with bits above 160, a bool above 1, a bytes4 with low bytes set (swapInternal adds callvalue, which the
-/// dispatcher does not check for it). Stack: [cond] -> [].
+/// function that takes arguments ors all of its decoder checks into one cond: calldata shorter than its static
+/// head, an address with bits above 160, a bool above 1, a bytes4 with low bytes set, and for the four swaps
+/// the address[] offset, length and bounds (_DECODE_PATH in Swap.balls). swapInternal adds callvalue, which
+/// the dispatcher does not check for it. Stack: [cond] -> [].
 #define macro REVERT_EMPTY_IF() = takes(1) returns(0) {
     // [cond]
     iszero ok jumpi
@@ -230,7 +236,8 @@
 /// The first hop's input checks as one branch, ok being their conjunction computed by _HOPS_START. When ok
 /// is 0 it finds the first failed check in the reference's order: path[1] with dirty upper bits (empty revert,
 /// the decoder on access), amount == 0 (InsufficientInputAmount() = 0x098fb561), amount above uint112
-/// (Overflow() = 0x35278d12). Later hops need none of them (see _HOPS_START).
+/// (Overflow() = 0x35278d12). Later hops skip the amount checks (their amount is the previous output, in
+/// [1, reserveOut)); their tokenOut is checked by LOAD_ADDRESS in _HOP_NEXT.
 /// Stack: [amount, tokenOut, ok] -> [amount]. Writes memory 0x00..0x1f, only when it reverts.
 #define macro FIRST_HOP_CHECKS() = takes(3) returns(1) {
     ok jumpi
@@ -256,14 +263,14 @@
 /// Sync and Swap logs) and their reverts.
 #define macro HOPS() = takes(3) returns(1) {
     // takes: [last, amount, pos]
-    _HOPS_START()                        // [last, pos + 32, tokenOut, amount, tokenOut, tokenIn]: pos + 32 is
-                                         // the position of tokenOut (path[1])
+    _HOPS_START()                        // [last, outPos, tokenOut, amount, tokenOut, tokenIn]: outPos is
+                                         // the position of tokenOut (pos + 32, path[1])
     loop:
         dup2 dup2 lt                     // zeroForOne: tokenIn < tokenOut (equal tokens take the 1-to-0
         HOP_BY_DIRECTION()               // side, whose pool (token, token) has no reserves)
-                                         // [last, pos, tokenOut, amountOut]
-        dup4 dup4 lt iszero done jumpi   // pos >= last: no hop left
-        _HOP_NEXT()                      // [last, pos + 32, path[i + 2], amountOut, path[i + 2], tokenOut]
+                                         // [last, outPos, tokenOut, amountOut]
+        dup4 dup4 lt iszero done jumpi   // outPos >= last: no hop left
+        _HOP_NEXT()                      // [last, outPos + 32, path[i + 2], amountOut, path[i + 2], tokenOut]
         loop jump
     done:
         swap3 pop pop pop
