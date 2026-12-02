@@ -41,8 +41,8 @@
 //    jumps to mload(0x00): memory is still all zero, so that word is the label.
 // 3. Any 4 bytes land in some bucket, so each target re-checks the full selector: `sel sub` gives 0 only for
 //    its own selector, callvalue is or-ed in, and anything non-zero jumps to not_found. Empty buckets point
-//    at not_found directly. The dispatch leaves sig on the stack for that `sub`; on the swapInternal and
-//    not_found paths it stays there, which is harmless since both end in return or revert.
+//    at not_found directly. The dispatch leaves sig on the stack for that `sub`; when swapInternal matches or
+//    an empty bucket jumps straight to not_found it stays there, harmless since both end in return or revert.
 // The reference has no fallback, no receive and no payable function, so both revert with empty data on an
 // unknown selector, on calldata shorter than 4 bytes (no selector ends in a zero byte, so a zero-padded one
 // matches none) and on any call with value: each target folds callvalue into its selector re-check, and

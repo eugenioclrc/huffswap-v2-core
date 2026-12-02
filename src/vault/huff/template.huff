@@ -13,7 +13,7 @@
 ///        src/vault/huff/Liquidity.balls  addLiquidity(Internal), removeLiquidity(Internal), the pool update
 ///        src/vault/huff/Swap.balls       swapInternal, swapExactIn, swapToInternal, swapFromInternal, one hop
 ///        src/vault/huff/Views.balls      the getters, poolId, supportsInterface, MINIMUM_LIQUIDITY
-///        src/libraries/*.huff            shared with the pair: REQUIRE (Errors), MIN / SQRT / TERNARY
+///        src/libraries/*.huff            the repo's shared macros: REQUIRE (Errors), MIN / SQRT / TERNARY
 ///                                        (SafeMath), ERC20_TRANSFER (SafeERC20), LOCK / UNLOCK (ReentrancyGuard)
 ///      BALLS compiles each X.balls into X.huff; build.sh then writes main.huff = this file followed by Slots,
 ///      Ledger, Liquidity, Swap and Views. main.huff and the part .huff files are generated: edit the .balls
@@ -21,7 +21,8 @@
 ///
 ///      Build and test
 ///        bash build.sh                          regenerates the .huff files (BALLS 0.0.4), assembles
-///                                               main.huff and checks the dispatcher's hash (see Vault.huff)
+///                                               main.huff and checks the dispatcher's hash (see Vault.huff);
+///                                               it also rebuilds the pair (pair.bytecode, src/Factory.sol)
 ///        hnc -e cancun -b src/Vault.huff        the deploy bytecode (no constructor arguments)
 ///        forge test                             the tests compile src/Vault.huff with hnc via ffi (test/Deploy.sol)
 ///        forge test --mc VaultGasTestHuff -vv   gas of every function
@@ -29,7 +30,8 @@
 ///      vaults, asserting the same success, return or revert data and logs; test/invariant/VaultEquivalence.t.sol
 ///      does the same under random call sequences.
 ///
-///      Storage layout. It is not the reference's (Solidity mappings): only what the getters return matches.
+///      Storage layout. It is not the reference's (Solidity mappings): only what the getters return matches,
+///      for every real pool and account (see the ponytail note below).
 ///        pool (reserve0 | reserve1 << 112 | blockTimestampLast << 224)  slot poolId
 ///        price0CumulativeLast / price1CumulativeLast                   slot poolId + 1 / poolId + 2
 ///        totalSupply[LP id]                                            slot id + 3
@@ -82,7 +84,7 @@
 #define event Swap(bytes32 indexed poolId, address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out)
 
 // Their topic0 as literals, keccak256 of each signature above: the BALLS sources take them as constants and
-// cannot call __EVENT_HASH. The equivalence tests compare every topic with the reference's.
+// cannot call __EVENT_HASH. The equivalence tests compare the vault's logs with the reference's.
 #define constant TRANSFER_EVENT = 0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859
 #define constant OPERATOR_SET_EVENT = 0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267
 #define constant APPROVAL_EVENT = 0xb3fd5071835887567a0671151121894ddccc2842f1d10bedad13e0d17cace9a7
@@ -99,8 +101,8 @@
 // ---- Calldata decoding and revert helpers
 
 /// Reads an address from calldata at a computed position. Bits above 160 revert with empty data, as
-/// Solidity's decoder does when an element of a calldata address[] is accessed. Reads the path elements of
-/// Swap.balls (the fixed-position arguments are checked in bulk with REVERT_EMPTY_IF).
+/// Solidity's decoder does when an element of a calldata address[] is accessed. Reads path[0] and path[i + 2]
+/// in Swap.balls (path[1] goes through FIRST_HOP_CHECKS; fixed-position arguments through REVERT_EMPTY_IF).
 /// Stack: [pos] -> [address]. Reverts: empty data.
 #define macro LOAD_ADDRESS() = takes(1) returns(1) {
     // [pos]
