@@ -1,6 +1,7 @@
 // Ledger.balls: the ERC-6909 ledger of the Huff vault, a port of src/vault/VaultLedger.sol (the reference).
 //
-// Entry points (dispatched from src/Vault.huff, which has already rejected msg.value and unknown selectors):
+// Entry points (dispatched from src/Vault.huff, which has already rejected unknown selectors and any call with
+// value):
 //   DEPOSIT       deposit(address token, uint256 amount) returns (uint256 received)
 //   WITHDRAW      withdraw(address token, uint256 amount)
 //   TRANSFER      transfer(address receiver, uint256 id, uint256 amount) returns (bool)
@@ -14,21 +15,18 @@
 //   _EMIT_TRANSFER with Liquidity.balls only. _SELF_BALANCE, _TRANSFER_FROM_CALLER and _CHECK_RECEIVER are
 //   used only in this file.
 //
-// A token's ledger id is the token address itself (the reference's _tokenId is uint256(uint160(token))):
-// every address reaching this file has passed a dirty-bits check, so the raw calldata word is that id.
-// Each entry point runs the reference's steps in the reference's order, so the stored values (as the views
-// return them), the logs, the return data and the revert data (which check fires first) match the reference
-// byte for byte. The storage slots do not: this port has its own layout. The equivalence tests in
-// test/vault/Huff*.t.sol and test/invariant/VaultEquivalence.t.sol run both contracts side by side.
+// A token's id is the token address itself (the reference's _tokenId is uint256(uint160(token))): every
+// address reaching this file is clean (invariant 1 in template.huff), so the raw calldata word is that id.
+// Each entry point runs the reference's steps in the reference's order, so the values the getters return, the
+// logs, the return data and the revert data (which check fires first) match the reference byte for byte. The
+// storage slots do not: they come from Slots.balls (BALANCE_SLOT, ALLOWANCE_SLOT, OPERATOR_SLOT), this port's
+// own layout (template.huff).
 //
-// Memory is scratch only (no free memory pointer): every helper writes inside 0x00..0x7f and leaves it dirty.
-// The bound matters: Liquidity.balls keeps its per-call frame from 0x80 up (pool id, reserves, supply,
-// amounts) across its calls to _PULL, _CREDIT and _DEBIT, so these helpers must never write at 0x80 or above.
-// Storage slots come from Slots.balls (BALANCE_SLOT, ALLOWANCE_SLOT, OPERATOR_SLOT): this port's own
-// tagged-keccak layout described in template.huff (e.g. balanceOf = keccak(owner | BALANCE_TAG ‖ id)), not
-// the reference's Solidity mapping slots.
+// Memory: scratch only; every helper writes inside 0x00..0x7f and leaves it dirty. The bound matters:
+// Liquidity.balls keeps its per-call frame from 0x80 up (poolId, reserves, supply, amounts) across its calls to
+// _PULL, _CREDIT and _DEBIT, so these helpers must never write at 0x80 or above.
 
-// Hand-written macros. reads/writes tell the BALLS scheduler what it must not reorder around them.
+// Externs: hand-written macros (stack and effects as explained in template.huff) and their source files.
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)                     // src/libraries/Errors.huff
 extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)           // template.huff
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)                  // src/libraries/ReentrancyGuard.huff
@@ -52,12 +50,13 @@ const OPERATOR_SET_EVENT
 // ---------------------------------------------------------------------------------------------------------
 
 /// _selfBalance: token.balanceOf(address(this)), strict. A failed call or returndata shorter than one word
-/// reverts BalanceReadFailed() (0x90156b69) instead of reading as 0 (solady's balanceOf would return 0, and a
+/// reverts BalanceReadFailed() = 0x90156b69 instead of reading as 0 (solady's balanceOf would return 0, and a
 /// failed first read in _PULL would then credit the whole vault balance). A token with no code returns
 /// nothing, so it reverts here too and never reaches the ledger.
-/// Memory: calldata at 0x10..0x33 (selector at 0x10, the vault address in the word at 0x14), the answer is
-/// written to 0x20..0x3f. Same bytes as the reference's assembly; only the two mstores are swapped, which
-/// leaves the same memory since the selector word's low 12 bytes are zero.
+/// Scratch: the call's calldata at 0x10..0x33 (selector at 0x10, the vault address in the word at 0x14), the
+/// answer at 0x20..0x3f. Same bytes as the reference's assembly with its two mstores swapped, which leaves the
+/// same memory: the two words overlap at 0x14..0x1f, which is zero in both (the selector word's low 12 bytes,
+/// the address word's high 12 bytes).
 fn _SELF_BALANCE(token) -> (amount) {
     mstore(0x00, 0x70a08231000000000000000000000000)
     mstore(0x14, address())
@@ -68,8 +67,8 @@ fn _SELF_BALANCE(token) -> (amount) {
 }
 
 /// solady SafeTransferLib.safeTransferFrom(token, msg.sender, address(this), amount): same calldata, same
-/// success test (the call succeeded and returned 1 or nothing), same TransferFromFailed() (0x7939f424).
-/// Memory: calldata transferFrom(caller, vault, amount) at 0x1c..0x7f, return word at 0x00 (selector at
+/// success test (the call succeeded and returned 1 or nothing), same TransferFromFailed() = 0x7939f424.
+/// Scratch: calldata transferFrom(caller, vault, amount) at 0x1c..0x7f, return word at 0x00 (selector at
 /// 0x1c, from at 0x2c..0x3f, to in the word at 0x40, amount in the word at 0x60). The mstore order is
 /// solady's; it does not matter: the only overlap, 0x40..0x4b between the shifted from word and the to word,
 /// is zero in both writes, so any order leaves the same memory. Unlike solady it does not restore
@@ -91,9 +90,9 @@ fn _TRANSFER_FROM_CALLER(token, amount) {
 /// credited. Anything above amount came from a third party during the call and belongs to nobody, so it stays
 /// in the vault uncredited.
 /// Reverts: BalanceReadFailed() / TransferFromFailed() from the helpers above; Panic(0x11) when the balance
-/// went down (the reference computes after - before with checked arithmetic); InsufficientInputAmount()
-/// (0x098fb561) when nothing arrived.
-/// Memory: 0x00..0x7f (scratch). Callers: DEPOSIT, Liquidity.balls (_PULL_PAIRED), Swap.balls.
+/// went down (the reference computes after - before with checked arithmetic); InsufficientInputAmount() =
+/// 0x098fb561 when nothing arrived.
+/// Scratch: 0x00..0x7f. Callers: DEPOSIT, Liquidity.balls (_PULL_PAIRED), Swap.balls.
 fn _PULL(token, amount) -> (received) {
     before = _SELF_BALANCE(token)
     _TRANSFER_FROM_CALLER(token, amount)
@@ -114,7 +113,7 @@ fn _PULL(token, amount) -> (received) {
 /// Emits nothing: the caller picks the Transfer event. owner may be address(0) (Liquidity.balls locks
 /// MINIMUM_LIQUIDITY there). Each call reads the slot afresh, so a _DEBIT and a _CREDIT of the same owner
 /// and id (a transfer to oneself) compose like the reference: the balance ends unchanged.
-/// Memory: 0x00..0x3f (slot preimage). Storage: writes balanceOf[owner][id].
+/// Scratch: 0x00..0x3f (slot preimage). Storage: writes balanceOf[owner][id].
 fn _CREDIT(owner, id, amount) {
     slot = BALANCE_SLOT(owner, id)
     bal = sload(slot)
@@ -123,10 +122,10 @@ fn _CREDIT(owner, id, amount) {
     sstore(slot, updated)
 }
 
-/// _debit: balanceOf[owner][id] -= amount, InsufficientBalance() (0xf4d678b8) when the balance is lower.
+/// _debit: balanceOf[owner][id] -= amount, InsufficientBalance() = 0xf4d678b8 when the balance is lower.
 /// The subtraction is unchecked, as in the reference: the REQUIRE guarantees bal >= amount. (The generated
 /// Huff computes the difference before the check; on the failing path it is discarded by the revert.)
-/// Emits nothing, see _CREDIT. Memory: 0x00..0x3f. Storage: writes balanceOf[owner][id].
+/// Emits nothing, see _CREDIT. Scratch: 0x00..0x3f. Storage: writes balanceOf[owner][id].
 fn _DEBIT(owner, id, amount) {
     slot = BALANCE_SLOT(owner, id)
     bal = sload(slot)
@@ -135,15 +134,15 @@ fn _DEBIT(owner, id, amount) {
     sstore(slot, sub(bal, amount))
 }
 
-/// _checkReceiver: InvalidReceiver() (0x1e4ec46b) when receiver is address(0) or the vault itself; a
+/// _checkReceiver: InvalidReceiver() = 0x1e4ec46b when receiver is address(0) or the vault itself; a
 /// balance sent to either could never be recovered. Both tests are folded into one condition, one branch.
 fn _CHECK_RECEIVER(receiver) {
     REQUIRE<0x1e4ec46b>(iszero(or(iszero(receiver), eq(receiver, address()))))
 }
 
-/// emit Transfer(msg.sender, sender, receiver, id, amount), the EIP-6909 event (caller and amount in the
+/// emit Transfer(msg.sender, sender, receiver, id, amount), the ERC-6909 event (caller and amount in the
 /// data, sender, receiver and id indexed). sender = 0 is a mint / deposit, receiver = 0 a burn / withdrawal.
-/// Memory: 0x00..0x3f.
+/// Scratch: 0x00..0x3f.
 fn _EMIT_TRANSFER(sender, receiver, id, amount) {
     mstore(0x00, caller())
     mstore(0x20, amount)
@@ -155,15 +154,15 @@ fn _EMIT_TRANSFER(sender, receiver, id, amount) {
 //
 // Each one starts with the checks Solidity's ABI decoder runs before the function body, folded into a single
 // REVERT_EMPTY_IF (empty revert data, like the decoder): calldata shorter than 4 + 32 bytes per argument,
-// an address argument with any of bits 160..255 set, a bool above 1. Only then comes the reference's
-// nonReentrant modifier: LOCK / UNLOCK around the functions that call a token, and CHECK_UNLOCKED for the
-// ones that make no external call (template.huff explains why the check alone is equivalent there). Both
-// revert Reentrancy() (0xab143c06) inside another locked call.
+// an address argument with dirty upper bits, a bool above 1. Only then comes the reference's nonReentrant
+// modifier: LOCK / UNLOCK around the functions that call a token, and CHECK_UNLOCKED for the ones that make
+// no external call (template.huff explains why the check alone is equivalent there). Both revert
+// Reentrancy() = 0xab143c06 inside another locked call.
 // ---------------------------------------------------------------------------------------------------------
 
-/// deposit(address token, uint256 amount) returns (uint256 received): pulls amount of token from
-/// msg.sender, credits what arrived (see _PULL) to msg.sender's balance of id = token, emits
-/// Transfer(msg.sender, 0, msg.sender, token, received) and returns received. The lock is held during the
+/// deposit(address token, uint256 amount) returns (uint256 received), selector 0x47e7ef24.
+/// Pulls amount of token from msg.sender, credits what arrived (see _PULL) to msg.sender's balance of id = token,
+/// emits Transfer(msg.sender, 0, msg.sender, token, received) and returns received. The lock is held during the
 /// token calls: a re-entering call to any function guarded by LOCK or CHECK_UNLOCKED reverts Reentrancy().
 fn DEPOSIT() -> () {
     token = calldataload(0x04)
@@ -179,10 +178,11 @@ fn DEPOSIT() -> () {
     return(0x00, 0x20)
 }
 
-/// withdraw(address token, uint256 amount): debits amount of id = token from msg.sender
-/// (InsufficientBalance()), emits Transfer(msg.sender, msg.sender, 0, token, amount), then sends the tokens
-/// with solady's safeTransfer (ERC20_TRANSFER, TransferFailed() = 0x90b8ec18). Checks-effects-interactions,
-/// in the reference's order, with the lock held during the token call. Returns nothing.
+/// withdraw(address token, uint256 amount), selector 0xf3fef3a3.
+/// Debits amount of id = token from msg.sender (InsufficientBalance()), emits
+/// Transfer(msg.sender, msg.sender, 0, token, amount), then sends the tokens with solady's safeTransfer
+/// (ERC20_TRANSFER, TransferFailed() = 0x90b8ec18). Checks-effects-interactions, in the reference's order, with
+/// the lock held during the token call. Returns nothing.
 fn WITHDRAW() -> () {
     token = calldataload(0x04)
     // the decoder's checks as one empty revert: short calldata, dirty address
@@ -196,10 +196,10 @@ fn WITHDRAW() -> () {
     stop()
 }
 
-/// transfer(address receiver, uint256 id, uint256 amount) returns (bool): moves amount of id from
-/// msg.sender to receiver, emits Transfer(msg.sender, msg.sender, receiver, id, amount) and returns true.
-/// Reverts in the reference's order: InvalidReceiver(), InsufficientBalance(), Panic(0x11) if the
-/// receiver's balance would overflow.
+/// transfer(address receiver, uint256 id, uint256 amount) returns (bool), selector 0x095bcdb6.
+/// Moves amount of id from msg.sender to receiver, emits Transfer(msg.sender, msg.sender, receiver, id, amount)
+/// and returns true. Reverts in the reference's order: InvalidReceiver(), InsufficientBalance(), Panic(0x11) if
+/// the receiver's balance would overflow.
 fn TRANSFER() -> () {
     receiver = calldataload(0x04)
     // the decoder's checks as one empty revert: short calldata, dirty address
@@ -215,12 +215,12 @@ fn TRANSFER() -> () {
     return(0x00, 0x20)
 }
 
-/// transferFrom(address sender, address receiver, uint256 id, uint256 amount) returns (bool): like
-/// transfer, from sender's balance, once AUTHORIZE (template.huff) has accepted msg.sender: sender itself,
-/// an operator of sender, or a spender whose allowance is the max (left untouched) or at least amount
-/// (decremented by amount; InsufficientPermission() = 0xdeda9030 otherwise). The receiver check runs before
-/// the authorization, as in the reference. Emits Transfer(msg.sender, sender, receiver, id, amount): the
-/// caller field is msg.sender, not sender, so a spender's transfer is told apart from the owner's.
+/// transferFrom(address sender, address receiver, uint256 id, uint256 amount) returns (bool), selector 0xfe99049a.
+/// Like transfer, from sender's balance, once AUTHORIZE (template.huff) has accepted msg.sender: sender itself, an
+/// operator of sender, or a spender whose allowance is the max (left untouched) or at least amount (decremented
+/// by amount; InsufficientPermission() = 0xdeda9030 otherwise). The receiver check runs before the
+/// authorization, as in the reference. Emits Transfer(msg.sender, sender, receiver, id, amount): the caller
+/// field is msg.sender, not sender, so a spender's transfer is told apart from the owner's.
 fn TRANSFER_FROM() -> () {
     sender = calldataload(0x04)
     receiver = calldataload(0x24)
@@ -238,9 +238,9 @@ fn TRANSFER_FROM() -> () {
     return(0x00, 0x20)
 }
 
-/// approve(address spender, uint256 id, uint256 amount) returns (bool): allowance[msg.sender][spender][id]
-/// = amount, emits Approval(msg.sender, spender, id, amount) (amount in the data, the rest indexed) and
-/// returns true. Any spender is accepted, as in the reference.
+/// approve(address spender, uint256 id, uint256 amount) returns (bool), selector 0x426a8493.
+/// Sets allowance[msg.sender][spender][id] = amount, emits Approval(msg.sender, spender, id, amount) (amount in
+/// the data, the rest indexed) and returns true. Any spender is accepted, as in the reference.
 fn APPROVE() -> () {
     spender = calldataload(0x04)
     // the decoder's checks as one empty revert: short calldata, dirty address
@@ -255,9 +255,10 @@ fn APPROVE() -> () {
     return(0x00, 0x20)
 }
 
-/// setOperator(address spender, bool approved) returns (bool): isOperator[msg.sender][spender] = approved,
-/// emits OperatorSet(msg.sender, spender, approved) (approved in the data) and returns true. The decoder
-/// check leaves approved at 0 or 1, the same word the reference stores for a bool.
+/// setOperator(address spender, bool approved) returns (bool), selector 0x558a7297.
+/// Sets isOperator[msg.sender][spender] = approved, emits OperatorSet(msg.sender, spender, approved) (approved in
+/// the data) and returns true. The decoder check leaves approved at 0 or 1, the same word the reference stores
+/// for a bool.
 fn SET_OPERATOR() -> () {
     spender = calldataload(0x04)
     approved = calldataload(0x24)

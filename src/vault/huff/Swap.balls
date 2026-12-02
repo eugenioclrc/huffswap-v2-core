@@ -10,6 +10,10 @@
 //   _SWAP_UPDATE, with _SWAP_TWAP and _STORE_POOL                _update, specialised for a swap
 //   _EMIT_SWAP                                                   emit Swap(...)
 //
+// Relies on: template.huff (HOPS and its branches, LOAD_ADDRESS, FIRST_HOP_CHECKS, REVERT_EMPTY_IF,
+// CHECK_UNLOCKED, constants and event topics), Ledger.balls (_PULL, _CREDIT, _DEBIT) and src/libraries (REQUIRE,
+// LOCK / UNLOCK, ERC20_TRANSFER).
+//
 // How the hop loop plugs in. BALLS has no loops, so the loop over the path is the hand-written macro HOPS in
 // template.huff, called by _ROUTE. It calls back into this file by name:
 //   HOPS(firstPos, amountIn, lastPos) -> amountOut
@@ -17,15 +21,13 @@
 //     loop:
 //       HOPS computes zeroForOne = tokenIn < tokenOut, and HOP_BY_DIRECTION (template.huff) branches on it
 //       to _HOP_01 or _HOP_10:
-//         _HOP_01 / _HOP_10  one hop: pool id, quote, _SWAP_UPDATE (-> SWAP_TWAP_IF -> _SWAP_TWAP, _STORE_POOL),
+//         _HOP_01 / _HOP_10  one hop: poolId, quote, _SWAP_UPDATE (-> SWAP_TWAP_IF -> _SWAP_TWAP, _STORE_POOL),
 //                            _EMIT_SWAP
 //       exit when the position of tokenOut has reached lastPos
 //       _HOP_NEXT            the output becomes the next input, path[i + 2] is read and checked
 // The names and stack shapes of _HOPS_START, _HOP_NEXT, _HOP_01, _HOP_10 and _SWAP_TWAP are part of that
-// contract: renaming one or changing its arguments or results breaks template.huff.
-// Stack convention: BALLS puts a fn's first argument and its first result on top of the stack. The
-// hand-written macros in template.huff write their stacks with the top last, so HOPS "takes: [last, amount,
-// pos]" is the call HOPS(pos, amount, last).
+// contract: renaming one or changing its arguments or results breaks template.huff. With the stack convention
+// of template.huff, HOPS "takes: [last, amount, pos]" is the call HOPS(pos, amount, last).
 //
 // Calldata (selector at 0x00, then the ABI head):
 //   0x04 offset of path, relative to 0x04     0x24 amountIn     0x44 amountOutMin
@@ -33,18 +35,15 @@
 //   The length word of path is at 0x04 + offset and its elements start right after it, at
 //   firstPos = offset + 0x24. lastPos = firstPos + 32 * (length - 1) is the position of the last element.
 //
-// Memory: the swaps keep their values on the stack and use memory only as scratch, 0x00..0x7f: the pool id
-// preimage (0x00..0x3f), the Sync data (0x00..0x3f), the Swap data (0x00..0x7f), the balance slot preimage of
-// _DEBIT / _CREDIT (0x00..0x3f), the token calls of _PULL (0x00..0x7f) and ERC20_TRANSFER (0x00..0x53), and the
-// return word (0x00..0x1f). Each write is consumed (hashed, logged, sent or returned) by the fn that made it,
-// so the overlaps are harmless.
+// Memory: the swaps keep their values on the stack and use only scratch: the poolId preimage (0x00..0x3f),
+// the Sync data (0x00..0x3f), the Swap data (0x00..0x7f), the balance slot preimage of _DEBIT / _CREDIT
+// (0x00..0x3f), the token calls of _PULL (0x00..0x7f) and ERC20_TRANSFER (0x00..0x53), and the return word
+// (0x00..0x1f). Each write is consumed (hashed, logged, sent or returned) by the fn that made it, so the
+// overlaps are harmless.
 //
-// Storage (layout in template.huff): the pool word at slot id (reserve0 | reserve1 << 112 | timestamp << 224),
-// price0CumulativeLast / price1CumulativeLast at id + 1 / id + 2, the caller's balance of path[0] or of the
-// last token at keccak256(owner | BALANCE_TAG . id) (through _DEBIT / _CREDIT), and the transient lock
-// LOCKED_SLOT (transient slot 0x00). None of these slots are the reference's: it keeps pools, oracles and
-// balances in Solidity mappings, and its lock is at keccak256("huffswap.vault.lock") - 1. The port has its own
-// layout; only the values the views return and the lock's behaviour are mirrored.
+// Storage (layout in template.huff): the pool word at slot poolId, price0CumulativeLast / price1CumulativeLast
+// at poolId + 1 / poolId + 2, the caller's balance of path[0] or of the last token (through _DEBIT / _CREDIT),
+// and the transient lock LOCKED_SLOT.
 //
 // Revert order. The revert data must match the reference byte for byte, so the checks run in the reference's
 // order and the first failing one wins:
@@ -60,43 +59,41 @@
 //      0x90156b69, TransferFromFailed() = 0x7939f424, Panic(0x11), InsufficientInputAmount() = 0x098fb561
 //      (Ledger.balls)
 //   7. per hop i: path[i + 1] with dirty upper bits (empty); on the first hop InsufficientInputAmount() =
-//      0x098fb561 for amountIn 0 and Overflow() = 0x35278d12 for amountIn above 2^112 - 1; then
+//      0x098fb561 for amountIn 0 and Overflow() = 0x35278d12 for amountIn above type(uint112).max; then
 //      InsufficientLiquidity() = 0xbb55fd27, InsufficientOutputAmount() = 0x42301c23, Overflow() = 0x35278d12
 //   8. InsufficientOutputAmount() = 0x42301c23 when the output is below amountOutMin
 //   9. the output side: _CREDIT's Panic(0x11), or ERC20_TRANSFER's TransferFailed() = 0x90b8ec18
 //
-// Dirty bits. Every path element is read with a dirty-bits check (empty revert, like Solidity's decoder on
-// access) before it can reach a hash: with a token that has bit 160 or above set, the pool id preimage
-// (token0 . token1) could equal a balance slot's preimage (owner | BALANCE_TAG . id), and the hop would
-// overwrite that balance.
-// path[0] is checked before the debit or pull, path[i + 1] before hop i runs: the reference's order.
+// Dirty bits (invariant 1 in template.huff). Every path element is read with a dirty-upper-bits check (empty
+// revert, like Solidity's decoder on access) before it can reach a hash: with a token that has bit 160 or
+// above set, the poolId preimage (token0 ‖ token1) could equal a balance slot's preimage
+// (owner | BALANCE_TAG ‖ id), and the hop would overwrite that balance. path[0] is checked before the debit or
+// pull, path[i + 1] before hop i runs: the reference's order.
 
-// Macros written by hand elsewhere: REQUIRE in src/libraries/Errors.huff, LOCK / UNLOCK in
-// src/libraries/ReentrancyGuard.huff, ERC20_TRANSFER in src/libraries/SafeERC20.huff, _PULL / _CREDIT / _DEBIT
-// in Ledger.balls, the rest in template.huff. stack(in, out) is a macro's stack effect; reads / writes are its
-// effects, which the BALLS scheduler uses to decide which statements it may reorder around the call.
-extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
-extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
-extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
-extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
-extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
-extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)
-extern FIRST_HOP_CHECKS() stack(3, 1) writes(CONTROL_FLOW, MEMORY)
-extern HOPS() stack(3, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
-extern SWAP_TWAP_IF() stack(3, 0) writes(CONTROL_FLOW, STORAGE)
-extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
-extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)
-extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
-extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
+// Externs: hand-written macros and fns of other files (stack and effects as explained in template.huff).
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)                     // src/libraries/Errors.huff
+extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)                  // src/libraries/ReentrancyGuard.huff
+extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)          // src/libraries/ReentrancyGuard.huff
+extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)  // template.huff
+extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)                // template.huff
+extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)                   // template.huff
+extern FIRST_HOP_CHECKS() stack(3, 1) writes(CONTROL_FLOW, MEMORY)       // template.huff
+extern HOPS() stack(3, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS) // template.huff
+extern SWAP_TWAP_IF() stack(3, 0) writes(CONTROL_FLOW, STORAGE)          // template.huff
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)         // src/libraries/SafeERC20.huff
+extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)         // Ledger.balls
+extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)       // Ledger.balls
+extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)        // Ledger.balls
 
+// Constants and event topics (template.huff).
 const MASK112
 const HIGH96
 const SYNC_EVENT
 const SWAP_EVENT
 
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 // Argument checks shared by the four entry points
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 
 /// Solidity's decoder checks for (address[] path, ...), as one empty revert for all of them.
 /// firstPos: calldata position of path[0] (offset + 0x24). bad: the caller's own decoder failures (short head,
@@ -137,12 +134,12 @@ fn _CHECK_TO(to) -> () {
     REQUIRE<0x1e4ec46b>(iszero(eq(to, address())))
 }
 
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 // One hop (_swap and _update in the reference)
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 
-/// poolId(token0, token1) = keccak256(token0 . token1), the pool's storage slot. Scratch 0x00..0x3f.
-/// The callers pass clean addresses (see "Dirty bits" above).
+/// poolId = keccak256(token0 ‖ token1), the slot of the pool word. Scratch: 0x00..0x3f.
+/// The callers pass clean addresses (invariant 1, see "Dirty bits" above).
 fn _POOL_ID(token0, token1) -> (id) {
     mstore(0x00, token0)
     mstore(0x20, token1)
@@ -152,10 +149,11 @@ fn _POOL_ID(token0, token1) -> (id) {
 /// V2 price with the 0.3% fee: amountOut = amountIn * 997 * reserveOut / (reserveIn * 1000 + amountIn * 997).
 /// InsufficientLiquidity() = 0xbb55fd27 when a reserve is 0 (both are uint112, so their product cannot wrap and
 /// is 0 exactly when one of them is). InsufficientOutputAmount() = 0x42301c23 when the output rounds to 0.
-/// Unchecked arithmetic: amountIn < 2^112 (see _HOPS_START), so withFee < 2^122, withFee * reserveOut < 2^234 and
-/// the denominator < 2^123, none of which wraps (the reference's checked ops cannot fire either); the denominator
-/// is nonzero because reserveIn is. As reserveIn * 1000 > 0, amountOut < reserveOut: the hop never drains the
-/// output reserve, so reserveOut - amountOut cannot underflow and stays nonzero.
+/// Unchecked arithmetic: amountIn < 2^112 (invariant 5, checked by _HOPS_START), so withFee < 2^122,
+/// withFee * reserveOut < 2^234 and the denominator < 2^123, none of which wraps (the reference's checked ops
+/// cannot fire either); the denominator is nonzero because reserveIn is. As reserveIn * 1000 > 0,
+/// amountOut < reserveOut: the hop never drains the output reserve, so reserveOut - amountOut cannot underflow and
+/// stays nonzero.
 fn _QUOTE(amountIn, reserveIn, reserveOut) -> (amountOut) {
     REQUIRE<0xbb55fd27>(mul(reserveIn, reserveOut))
     withFee = mul(amountIn, 0x3e5)
@@ -165,8 +163,8 @@ fn _QUOTE(amountIn, reserveIn, reserveOut) -> (amountOut) {
 
 /// The price oracles of _update, accumulated over the reserves of the pool before the swap. Called through
 /// SWAP_TWAP_IF (template.huff) only when elapsed is nonzero.
-/// Writes slots id + 1 (price0CumulativeLast += (reserve1 << 112) / reserve0 * elapsed) and id + 2
-/// (price1CumulativeLast += (reserve0 << 112) / reserve1 * elapsed).
+/// Storage: writes slots poolId + 1 (price0CumulativeLast += (reserve1 << 112) / reserve0 * elapsed) and
+/// poolId + 2 (price1CumulativeLast += (reserve0 << 112) / reserve1 * elapsed).
 /// Both reserves are nonzero (_QUOTE required them), so neither div is by 0. The quotient is below 2^224 and
 /// elapsed below 2^32, so the products fit; the additions wrap mod 2^256 on purpose, as in the reference's
 /// unchecked block.
@@ -179,9 +177,9 @@ fn _SWAP_TWAP(elapsed, id, packed) -> () {
     sstore(slot1, add(sload(slot1), mul(div(shl(0x70, reserve0), reserve1), elapsed)))
 }
 
-/// The pool's last write: packed reserves and timestamp to slot id, then Sync(id, balance0, balance1).
-/// Both balances are at most 2^112 - 1 (checked by _SWAP_UPDATE), so the three fields do not overlap.
-/// Scratch 0x00..0x3f for the event data.
+/// The pool's last write: the pool word (new reserves and timestamp) to slot poolId, then
+/// Sync(id, balance0, balance1). Both balances are at most type(uint112).max (checked by _SWAP_UPDATE), so the
+/// three fields do not overlap. Scratch: 0x00..0x3f for the event data.
 fn _STORE_POOL(id, balance0, balance1) -> () {
     // shl by 224 keeps the low 32 bits of the timestamp: uint32(block.timestamp)
     sstore(id, or(balance0, or(shl(0x70, balance1), shl(0xe0, timestamp()))))
@@ -190,8 +188,8 @@ fn _STORE_POOL(id, balance0, balance1) -> () {
     log2(0x00, 0x40, SYNC_EVENT, id)
 }
 
-/// Swap(id, caller, amount0In, amount1In, amount0Out, amount1Out): topics poolId and sender (msg.sender), the
-/// four amounts as data. Scratch 0x00..0x7f.
+/// Swap(id, msg.sender, amount0In, amount1In, amount0Out, amount1Out): topics poolId and sender, the four
+/// amounts as data. Scratch: 0x00..0x7f.
 fn _EMIT_SWAP(amount0In, amount1In, amount0Out, amount1Out, id) -> () {
     mstore(0x00, amount0In)
     mstore(0x20, amount1In)
@@ -200,11 +198,11 @@ fn _EMIT_SWAP(amount0In, amount1In, amount0Out, amount1Out, id) -> () {
     log3(0x00, 0x80, SWAP_EVENT, id, caller())
 }
 
-/// The reference's _update for a swap, on the pool word the hop already loaded (packed = the pool before the
+/// The reference's _update for a swap, on the pool word the hop already loaded (packed = the pool word before the
 /// swap): uint112 check, oracles, write, Sync. Liquidity.balls has the general version (_UPDATE_POOL).
-/// Overflow() = 0x35278d12 when a new balance is above 2^112 - 1; or-ing them tests both at once, since the or
-/// has a bit at 112 or above exactly when one of them does. In a swap only the input side can grow, by at most
-/// amountIn < 2^112, so the sum is below 2^113 and the add in the hop cannot wrap before this check.
+/// Overflow() = 0x35278d12 when a new balance is above type(uint112).max; or-ing them tests both at once, since
+/// the or has a bit at 112 or above exactly when one of them does. In a swap only the input side can grow, by at
+/// most amountIn < 2^112, so the sum is below 2^113 and the add in the hop cannot wrap before this check.
 fn _SWAP_UPDATE(id, packed, balance0, balance1) -> () {
     REQUIRE<0x35278d12>(iszero(gt(or(balance0, balance1), MASK112)))
     // uint32 arithmetic: the elapsed time wraps mod 2^32. _QUOTE required both old reserves, so of the
@@ -215,7 +213,7 @@ fn _SWAP_UPDATE(id, packed, balance0, balance1) -> () {
 }
 
 /// A hop with tokenIn < tokenOut (zeroForOne): the pool is (tokenIn, tokenOut) and reserve0 is the input side.
-/// Reads the pool word at slot id; writes it, the oracles and the logs through _SWAP_UPDATE and _EMIT_SWAP.
+/// Reads the pool word at slot poolId; writes it, the oracles and the logs through _SWAP_UPDATE and _EMIT_SWAP.
 /// Reverts come from _QUOTE and _SWAP_UPDATE. Called by HOP_BY_DIRECTION (template.huff). Returns the hop's
 /// output, in [1, reserve1).
 fn _HOP_01(tokenIn, tokenOut, amountIn) -> (amountOut) {
@@ -243,9 +241,9 @@ fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
     _EMIT_SWAP(0x00, amountIn, amountOut, 0x00, id)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 // Callbacks of the HOPS loop (template.huff)
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 
 /// Before the first hop: reads path[0] (already checked by the entry point) and path[1], and runs the amount
 /// checks, which only the first hop needs: every later hop gets the previous output, in [1, reserveOut) and so
@@ -256,7 +254,7 @@ fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
 fn _HOPS_START(pos, amount) -> (tokenIn, tokenOut, amountIn, tokenOut, nextPos) {
     nextPos = add(pos, 0x20)
     tokenOut = calldataload(nextPos)
-    // path[1] clean (no bit at 160 or above) and 1 <= amount <= 2^112 - 1, as one comparison: amount - 1 wraps
+    // path[1] clean and 1 <= amount <= type(uint112).max, as one comparison: amount - 1 wraps
     // to 2^256 - 1 for 0, and any dirty bit makes the or at least 2^160. Only when it fails does
     // FIRST_HOP_CHECKS find which check it was, in the reference's order.
     amountIn = FIRST_HOP_CHECKS(lt(or(sub(amount, 0x01), and(tokenOut, HIGH96)), MASK112), tokenOut, amount)
@@ -264,15 +262,16 @@ fn _HOPS_START(pos, amount) -> (tokenIn, tokenOut, amountIn, tokenOut, nextPos) 
 }
 
 /// Between hops: the last output becomes the next input (amountIn and tokenIn pass through: tokenIn is the
-/// previous hop's tokenOut) and path[i + 2] is read with its dirty-bits check, then returned twice as above.
+/// previous hop's tokenOut) and path[i + 2] is read with its dirty-upper-bits check (LOAD_ADDRESS), then
+/// returned twice as above.
 fn _HOP_NEXT(amountIn, tokenIn, pos) -> (tokenIn, tokenOut, amountIn, tokenOut, nextPos) {
     nextPos = add(pos, 0x20)
     tokenOut = LOAD_ADDRESS(nextPos)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 // Entry points (dispatched from src/Vault.huff) and their shared tail
-// ---------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------
 
 /// The reference's _route: runs the hops along the path (HOPS, template.huff) from amountIn and returns the last
 /// output; InsufficientOutputAmount() = 0x42301c23 when it is below amountOutMin (calldata 0x44).
@@ -289,7 +288,8 @@ fn _FINISH(amountOut) -> () {
     return(0x00, 0x20)
 }
 
-/// swapInternal(address[] path, uint256 amountIn, uint256 amountOutMin, uint256 deadline) returns (amountOut)
+/// swapInternal(address[] path, uint256 amountIn, uint256 amountOutMin, uint256 deadline)
+/// returns (uint256 amountOut), selector 0xa241de99.
 /// Debits amountIn of path[0] from the caller's internal balance, swaps along the path and credits the output
 /// of the last token to the caller's internal balance. The arbitrage hot path: the dispatcher tests it first.
 /// Reverts: steps 1-3 and 5-9 of the header's revert order (no receiver to check).
@@ -309,7 +309,8 @@ fn SWAP_INTERNAL() -> () {
     return(0x00, 0x20)
 }
 
-/// swapToInternal(address[] path, uint256 amountIn, uint256 amountOutMin, uint256 deadline) returns (amountOut)
+/// swapToInternal(address[] path, uint256 amountIn, uint256 amountOutMin, uint256 deadline)
+/// returns (uint256 amountOut), selector 0x17542fdd.
 /// Pulls amountIn of path[0] from the caller's wallet, swaps what arrived (fee-on-transfer tokens swap less) and
 /// credits the output to the caller's internal balance.
 /// Reverts: steps 1-3 and 5-9 of the header's revert order (no receiver to check).
@@ -326,7 +327,7 @@ fn SWAP_TO_INTERNAL() -> () {
 }
 
 /// swapExactIn(address[] path, uint256 amountIn, uint256 amountOutMin, address to, uint256 deadline)
-/// returns (amountOut)
+/// returns (uint256 amountOut), selector 0xc2f15fb2.
 /// Pulls amountIn of path[0] from the caller's wallet, swaps what arrived and transfers the output token to `to`.
 /// Reverts: every step of the header's revert order.
 fn SWAP_EXACT_IN() -> () {
@@ -345,7 +346,7 @@ fn SWAP_EXACT_IN() -> () {
 }
 
 /// swapFromInternal(address[] path, uint256 amountIn, uint256 amountOutMin, address to, uint256 deadline)
-/// returns (amountOut)
+/// returns (uint256 amountOut), selector 0xcc8dd5c9.
 /// Debits amountIn of path[0] from the caller's internal balance, swaps and transfers the output token to `to`.
 /// Reverts: every step of the header's revert order.
 fn SWAP_FROM_INTERNAL() -> () {

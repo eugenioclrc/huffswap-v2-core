@@ -1,7 +1,7 @@
 /// @title HuffSwap Vault: entry point
 /// @notice The function table and the selector dispatcher of the Huff port of src/vault/HuffSwapVault.sol.
-///         src/vault/huff/template.huff has the map of the port (files, storage layout, build, tests); the
-///         function bodies are the BALLS macros assembled into src/vault/huff/main.huff.
+///         src/vault/huff/template.huff has the map of the port (files, names, storage layout, invariants,
+///         build, tests); the function bodies are the BALLS macros assembled into src/vault/huff/main.huff.
 #include "src/vault/huff/main.huff"
 
 // The reference's 23 external functions (forge inspect src/vault/HuffSwapVault.sol:HuffSwapVault

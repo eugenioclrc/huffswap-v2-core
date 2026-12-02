@@ -9,37 +9,38 @@
 //   _MINT_SHARES, _MINT_FIRST, _MINT_NEXT,         _mintShares
 //     _MINT_TAIL
 //   _REMOVE + _REMOVE_AMOUNTS + _BURN              _remove
+//   _RETURN_AMOUNTS                                `returns (uint256 amount0, uint256 amount1)` of both removes
 //   _SORTED_POOL_ID                                _sortedPoolId + poolId
 //   _LOAD_POOL                                     `Pool memory p = pools[id]` and totalSupply[id]
 //   _UPDATE_POOL + _TWAP                           _update (UniswapV2Pair._update)
+//   _MULC                                          Solidity 0.8's checked multiplication
 //
 // Relies on:
-//   template.huff    storage layout, constants and event topics, PANIC_IF / CHECK_UNLOCKED / REVERT_EMPTY_IF,
-//                    and the branch macros (BALLS has no if/else, so every branch is a hand-written macro there
-//                    that calls back into a fn of this file)
+//   template.huff    storage layout, invariants, constants and event topics, PANIC_IF / CHECK_UNLOCKED /
+//                    REVERT_EMPTY_IF, and the branch macros (BALLS has no if/else, so every branch is a
+//                    hand-written macro there that calls back into a fn of this file)
 //   Ledger.balls     _PULL, _CREDIT, _DEBIT, _EMIT_TRANSFER (the VaultLedger helpers)
 //   Slots.balls      BALANCE_SLOT, the balance slot hash _CREDIT and _DEBIT use
 //   src/libraries    REQUIRE (Errors.huff), LOCK / UNLOCK (ReentrancyGuard.huff), TERNARY / SQRT / MIN
 //                    (SafeMath.huff), ERC20_TRANSFER (SafeERC20.huff: solady safeTransfer)
 // BALLS writes the macros of Liquidity.huff in alphabetical order, so the order of the fns below is only for
-// reading: entry points first, then the add path, the remove path and the pool record helpers.
+// reading: entry points first, then the add path, the remove path and the pool word helpers.
 
-// Library and template macros. The reads/writes effects tell the BALLS scheduler what it must not reorder.
-extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
-extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)
-extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
-extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
-extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
-extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
-extern TERNARY() stack(3, 1)
-extern SQRT() stack(1, 1)
-extern MIN() stack(2, 1)
-extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
-// Ledger.balls
-extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)
-extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
-extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
-extern _EMIT_TRANSFER() stack(4, 0) writes(MEMORY, RECEIPT_LOGS)
+// Externs: hand-written macros and fns of other files (stack and effects as explained in template.huff).
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)                     // src/libraries/Errors.huff
+extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)           // template.huff
+extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)                  // src/libraries/ReentrancyGuard.huff
+extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)          // src/libraries/ReentrancyGuard.huff
+extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)  // template.huff
+extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)                // template.huff
+extern TERNARY() stack(3, 1)                                             // src/libraries/SafeMath.huff
+extern SQRT() stack(1, 1)                                                // src/libraries/SafeMath.huff
+extern MIN() stack(2, 1)                                                 // src/libraries/SafeMath.huff
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)         // src/libraries/SafeERC20.huff
+extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)         // Ledger.balls
+extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)       // Ledger.balls
+extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)        // Ledger.balls
+extern _EMIT_TRANSFER() stack(4, 0) writes(MEMORY, RECEIPT_LOGS)         // Ledger.balls
 // Branches in template.huff, each calling a fn of this file:
 //   FIRST_OR_NEXT(supply)            supply == 0 ? _MINT_FIRST() : _MINT_NEXT()
 //   REPAIR_UNLESS(skip)              skip ? nothing : _REPAIR()
@@ -50,6 +51,7 @@ extern REPAIR_UNLESS() stack(1, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT
 extern CREDIT_EXCESS_IF_ANY() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern TWAP_IF() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
 
+// Constants and event topics (template.huff).
 const MASK112
 const SYNC_EVENT
 const MINT_EVENT
@@ -57,10 +59,10 @@ const BURN_EVENT
 const MINIMUM_LIQUIDITY
 
 // Memory.
-//   0x00..0x7f  scratch: slot and pool id hashes, token call buffers (solady's transferFrom layout reaches
+//   0x00..0x7f  scratch: slot and poolId hashes, token call buffers (solady's transferFrom layout reaches
 //               0x7f), event data (Sync 0x00..0x3f, Mint/Burn 0x00..0x5f) and return data.
 //   0x80..0x17f per-call frame, the Huff counterpart of the reference's `Pool memory p` and its locals:
-//     0x80  pool id            written by _LOAD_POOL
+//     0x80  poolId             written by _LOAD_POOL
 //     0xa0  reserve0           written by _LOAD_POOL, never updated: it stays the pool as it was before the
 //     0xc0  reserve1             operation, like `p` in the reference
 //     0xe0  blockTimestampLast   (same)
@@ -68,30 +70,34 @@ const MINIMUM_LIQUIDITY
 //     0x120 amount0            _OPTIMAL / _PULL_PAIRED / _REPAIR on add, _REMOVE_AMOUNTS on remove
 //     0x140 amount1            (same)
 //     0x160 shares             the shares a mint credits to the caller (_MINT_FIRST / _MINT_NEXT)
-// Storage (see template.huff): the packed pool at slot id, price0/price1CumulativeLast at id + 1 / id + 2,
-// totalSupply[id] at id + 3, balances at BALANCE_SLOT (Slots.balls), written by _CREDIT / _DEBIT.
+// Storage (layout in template.huff): the pool word at slot poolId, the oracles at poolId + 1 / poolId + 2,
+// totalSupply[LP id] at LP id + 3, and the balances (through _CREDIT / _DEBIT).
 //
 // The frame is read once and trusted across the token calls of addLiquidity: the reference re-reads
 // totalSupply after its pulls, but every function that writes a pool or a supply holds or checks the lock
 // (LOCK / CHECK_UNLOCKED), so a token re-entering the vault cannot change them in between.
 //
-// Invariant the unchecked arithmetic below relies on: supply != 0 implies reserve0 != 0 and reserve1 != 0.
-//   - a first mint needs sqrt(amount0 * amount1) > MINIMUM_LIQUIDITY, so both amounts are > 0;
-//   - it locks MINIMUM_LIQUIDITY shares on address(0), which is never the caller and approves no one, so
-//     nobody can burn or move them: the supply never returns to 0, and a burn always has shares <= the
-//     caller's balance < supply, so amountN = shares * reserveN / supply < reserveN;
+// Invariants (numbered as in template.huff). The unchecked divisions below rely on 4, live reserves:
+// supply != 0 implies reserve0 != 0 and reserve1 != 0. Proof:
+//   - a first mint needs sqrt(amount0 * amount1) > MINIMUM_LIQUIDITY, so both amounts, the new reserves,
+//     are > 0;
+//   - by 3 the supply never returns to 0 and a burn has shares < supply, so
+//     amountN = shares * reserveN / supply < reserveN;
 //   - a swap pays amountOut = amountIn * 997 * reserveOut / (reserveIn * 1000 + amountIn * 997) < reserveOut.
-// Bounds: reserves are uint112 (packed in the pool slot); the desired amounts are checked against uint112
-// (Overflow()), and what _PULL returns is capped at the amount asked, so on the add path every amount is
-// uint112 and a product of an amount and a reserve is < 2^224. Shares and the supply have no such bound:
-// every product that involves them goes through _MULC, checked like the reference.
+// The unchecked products rely on 5, uint112: reserves are uint112, the desired amounts are checked against
+// type(uint112).max (Overflow()) and what _PULL returns is capped at the amount asked, so on the add path every
+// amount is uint112 and a product of an amount and a reserve is < 2^224. Shares and the supply have no such
+// bound: every product that involves them goes through _MULC, checked like the reference.
 
 // ---------------------------------------------------------------------------------------------------------
-// Entry points (reached from the dispatcher in src/Vault.huff, which already rejected callvalue)
+// Entry points (dispatched from src/Vault.huff, which has already rejected unknown selectors and any call with
+// value)
 // ---------------------------------------------------------------------------------------------------------
 
-/// addLiquidity(token0, token1, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline): pays both
-/// tokens from the caller's wallet and returns (amount0, amount1, shares).
+/// addLiquidity(address token0, address token1, uint256 amount0Desired, uint256 amount1Desired,
+/// uint256 amount0Min, uint256 amount1Min, uint256 deadline) returns (uint256 amount0, uint256 amount1,
+/// uint256 shares), selector 0x7ae06e58.
+/// Pays both tokens from the caller's wallet and credits the shares to the caller's internal balance.
 /// Calldata words: 0x04 token0, 0x24 token1, 0x44 desired0, 0x64 desired1, 0x84 min0, 0xa4 min1, 0xc4 deadline.
 /// Checks in the reference's order: the ABI decoder (empty revert), Reentrancy() = 0xab143c06 (LOCK),
 /// Expired() = 0x203d82d8, then _add. The return data is the Mint event data that _FINISH_ADD left at
@@ -111,8 +117,8 @@ fn ADD_LIQUIDITY() -> () {
     return(0x00, 0x60)
 }
 
-/// addLiquidityInternal: same calldata, checks and return data as addLiquidity, but the paired amounts are
-/// debited from the caller's internal balances (token id = token address, like _tokenId):
+/// addLiquidityInternal, selector 0x99003b24: addLiquidity's arguments, calldata, checks and return data, but the
+/// paired amounts are debited from the caller's internal balances (token id = token address, like _tokenId):
 /// InsufficientBalance() = 0xf4d678b8 when one is short, token0 checked first.
 fn ADD_LIQUIDITY_INTERNAL() -> () {
     token0 = calldataload(0x04)
@@ -129,8 +135,9 @@ fn ADD_LIQUIDITY_INTERNAL() -> () {
     return(0x00, 0x60)
 }
 
-/// removeLiquidity(token0, token1, shares, amount0Min, amount1Min, deadline): burns the caller's shares and
-/// sends both tokens to the caller's wallet; returns (amount0, amount1).
+/// removeLiquidity(address token0, address token1, uint256 shares, uint256 amount0Min, uint256 amount1Min,
+/// uint256 deadline) returns (uint256 amount0, uint256 amount1), selector 0x44483d53.
+/// Burns the caller's shares and sends both tokens to the caller's wallet.
 /// Calldata words: 0x04 token0, 0x24 token1, 0x44 shares, 0x64 min0, 0x84 min1, 0xa4 deadline.
 /// Same check order as addLiquidity. The transfers come after every state change (CEI, like the reference);
 /// a failed one reverts TransferFailed() = 0x90b8ec18.
@@ -148,9 +155,9 @@ fn REMOVE_LIQUIDITY() -> () {
     _RETURN_AMOUNTS()
 }
 
-/// removeLiquidityInternal: same calldata, checks and return data as removeLiquidity, but both amounts are
-/// credited to the caller's internal balances (Panic(0x11) if one overflows, the reference's checked +=),
-/// with no Transfer event (the reference's _credit emits none).
+/// removeLiquidityInternal, selector 0x060efbb8: removeLiquidity's arguments, calldata, checks and return data,
+/// but both amounts are credited to the caller's internal balances (Panic(0x11) if one overflows, the reference's
+/// checked +=), with no Transfer event (the reference's _credit emits none).
 fn REMOVE_LIQUIDITY_INTERNAL() -> () {
     token0 = calldataload(0x04)
     token1 = calldataload(0x24)
@@ -169,8 +176,8 @@ fn REMOVE_LIQUIDITY_INTERNAL() -> () {
 // Add path: _ADD_PREPARE, then the payment (_PULL_PAIRED or two _DEBITs), then _FINISH_ADD
 // ---------------------------------------------------------------------------------------------------------
 
-/// First half of _add: Overflow() = 0x35278d12 when a desired amount is above uint112, the sorted pool id
-/// (UnsortedTokens()), the frame (_LOAD_POOL), the optimal amounts at 0x120 / 0x140, then the mins read
+/// First half of _add: Overflow() = 0x35278d12 when a desired amount is above type(uint112).max, the sorted
+/// poolId (UnsortedTokens()), the frame (_LOAD_POOL), the optimal amounts at 0x120 / 0x140, then the mins read
 /// from calldata (0x84 / 0xa4): InsufficientAmount0() = 0x7a1689ac, InsufficientAmount1() = 0x79d1b9c9.
 fn _ADD_PREPARE(token0, token1, desired0, desired1) -> () {
     // Overflow() = 0x35278d12: either desired above uint112
@@ -193,9 +200,9 @@ fn _OPTIMAL(desired0, desired1, out) -> () {
     reserve0 = mload(0xa0)
     reserve1 = mload(0xc0)
     supply = mload(0x100)
-    // mul: desired0 and reserve1 are uint112, so < 2^224; div: reserve0 can only be 0 while supply is 0, and
-    // then useFirst is true and the quotient is not used (the EVM's div by 0 gives 0; the reference only
-    // divides when supply != 0)
+    // mul: desired0 and reserve1 are uint112, so < 2^224 (invariant 5); div: reserve0 can only be 0 while
+    // supply is 0 (invariant 4), and then useFirst is true and the quotient is not used (the EVM's div by 0
+    // gives 0; the reference only divides when supply != 0)
     amount1Optimal = div(mul(desired0, reserve1), reserve0)
     useFirst = or(iszero(supply), iszero(gt(amount1Optimal, desired1)))
     // same bounds as above for desired1 * reserve0 / reserve1
@@ -238,16 +245,16 @@ fn _REPAIR() -> () {
 }
 
 /// _creditExcess after its zero check (CREDIT_EXCESS_IF_ANY): credits excess of token to the caller's internal
-/// balance (Panic(0x11) on overflow) and emits the EIP-6909 Transfer of a deposit.
+/// balance (Panic(0x11) on overflow) and emits the ERC-6909 Transfer of a deposit.
 fn _CREDIT_EXCESS(excess, token) -> () {
     _CREDIT(caller(), token, excess)
-    // Transfer(caller, address(0), caller, tokenId, excess)
+    // Transfer(msg.sender, address(0), msg.sender, token, excess)
     _EMIT_TRANSFER(0x00, caller(), token, excess)
 }
 
 /// Second half of _add, once the amounts at 0x120 / 0x140 are paid: mints the shares, moves the reserves to
-/// reserve + amount (_UPDATE_POOL: Overflow() above uint112, TWAP, Sync) and emits
-/// Mint(id, caller, amount0, amount1, shares). The Mint data at 0x00..0x5f doubles as the return data.
+/// reserve + amount (_UPDATE_POOL: Overflow() above type(uint112).max, TWAP, Sync) and emits
+/// Mint(id, msg.sender, amount0, amount1, shares). The Mint data at 0x00..0x5f doubles as the return data.
 fn _FINISH_ADD() -> () {
     _MINT_SHARES()
     amount0 = mload(0x120)
@@ -267,17 +274,18 @@ fn _MINT_SHARES() -> () {
     _MINT_TAIL()
 }
 
-/// First mint of a pool (supply 0). PoolIdCollision() = 0xea27a58b when the id fits in 160 bits: LP ids must
-/// stay above every token id (uint160(token)), so no deposit or token credit can ever reach an LP balance.
+/// First mint of a pool (supply 0). PoolIdCollision() = 0xea27a58b when the poolId fits in 160 bits: this
+/// check is what keeps every LP id above every token id (invariant 2).
 /// shares = sqrt(amount0 * amount1) - MINIMUM_LIQUIDITY (SQRT rounds down, like solady's sqrt);
 /// InsufficientLiquidityMinted() = 0xd226f9d4 unless the root is above MINIMUM_LIQUIDITY. Locks
-/// MINIMUM_LIQUIDITY on address(0) with its Transfer(caller, 0, 0, id, 1000). Writes 0x160 and 0x100.
+/// MINIMUM_LIQUIDITY on address(0) with its Transfer(msg.sender, 0, 0, id, 1000). Frame: writes 0x160 and
+/// 0x100.
 fn _MINT_FIRST() -> () {
     id = mload(0x80)
     // PoolIdCollision() = 0xea27a58b: uint256(id) <= type(uint160).max
     REQUIRE<0xea27a58b>(gt(id, 0xffffffffffffffffffffffffffffffffffffffff))
-    // mul: both amounts are uint112 (the desired amounts passed Overflow() and _PULL caps at them), so the
-    // product is < 2^224
+    // mul: both amounts are uint112 (invariant 5: the desired amounts passed Overflow() and _PULL caps at
+    // them), so the product is < 2^224
     root = SQRT(mul(mload(0x120), mload(0x140)))
     // InsufficientLiquidityMinted() = 0xd226f9d4
     REQUIRE<0xd226f9d4>(gt(root, MINIMUM_LIQUIDITY))
@@ -295,7 +303,7 @@ fn _MINT_FIRST() -> () {
 fn _MINT_NEXT() -> () {
     supply = mload(0x100)
     // the reference multiplies with checked arithmetic (_MULC); the divisions are by reserves that are != 0
-    // because supply != 0
+    // because supply != 0 (invariant 4)
     shares0 = div(_MULC(mload(0x120), supply), mload(0xa0))
     shares1 = div(_MULC(mload(0x140), supply), mload(0xc0))
     shares = MIN(shares0, shares1)
@@ -303,8 +311,8 @@ fn _MINT_NEXT() -> () {
     mstore(0x160, shares)
 }
 
-/// Common end of both mint branches: totalSupply = supply + shares (slot id + 3; Panic(0x11) on overflow,
-/// the reference's checked +=), credits the shares to the caller and emits Transfer(caller, 0, caller, id,
+/// Common end of both mint branches: totalSupply = supply + shares (slot id + 3; Panic(0x11) on overflow, the
+/// reference's checked +=), credits the shares to the caller and emits Transfer(msg.sender, 0, msg.sender, id,
 /// shares). supply (0x100) is the pool's, loaded by _LOAD_POOL, or MINIMUM_LIQUIDITY after a first mint.
 fn _MINT_TAIL() -> () {
     id = mload(0x80)
@@ -348,15 +356,14 @@ fn _REMOVE_AMOUNTS(shares, min0, min1) -> () {
 }
 
 /// Debits the caller's shares (InsufficientBalance() = 0xf4d678b8), lowers the supply (slot id + 3), emits
-/// Transfer(caller, caller, 0, id, shares), moves the reserves to reserve - amount (_UPDATE_POOL: TWAP, Sync)
-/// and emits Burn(id, caller, amount0, amount1, shares).
+/// Transfer(msg.sender, msg.sender, 0, id, shares), moves the reserves to reserve - amount (_UPDATE_POOL:
+/// TWAP, Sync) and emits Burn(id, msg.sender, amount0, amount1, shares).
 fn _BURN(id, shares) -> () {
     _DEBIT(caller(), id, shares)
-    // the debit succeeded, so shares <= the caller's balance <= totalSupply: the balances of an LP id add up
-    // to its supply (mints credit and raise it, burns debit and lower it, transfers move balances, and
-    // PoolIdCollision keeps token credits off LP ids). So no underflow here, and amountN <= reserveN below
+    // the debit succeeded, so shares <= the caller's balance < totalSupply (invariant 3): no underflow here,
+    // and amountN < reserveN below
     sstore(add(id, 0x03), sub(mload(0x100), shares))
-    // Transfer(caller, caller, address(0), id, shares)
+    // Transfer(msg.sender, msg.sender, address(0), id, shares)
     _EMIT_TRANSFER(caller(), 0x00, id, shares)
     amount0 = mload(0x120)
     amount1 = mload(0x140)
@@ -376,11 +383,11 @@ fn _RETURN_AMOUNTS() -> () {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Pool record and arithmetic helpers
+// Pool word and arithmetic helpers
 // ---------------------------------------------------------------------------------------------------------
 
-/// _sortedPoolId: id = keccak256(token0 || token1) hashed at 0x00..0x3f. UnsortedTokens() = 0x8c8854ea
-/// unless 0 < token0 < token1 (token1 != 0 follows). Both addresses are already known to be clean.
+/// _sortedPoolId: poolId = keccak256(token0 ‖ token1), hashed in scratch 0x00..0x3f. UnsortedTokens() =
+/// 0x8c8854ea unless 0 < token0 < token1 (token1 != 0 follows). Both addresses are already clean (invariant 1).
 fn _SORTED_POOL_ID(token0, token1) -> (id) {
     // UnsortedTokens() = 0x8c8854ea: token0 >= token1 or token0 == 0
     REQUIRE<0x8c8854ea>(and(lt(token0, token1), lt(0x00, token0)))
@@ -389,8 +396,8 @@ fn _SORTED_POOL_ID(token0, token1) -> (id) {
     id = sha3(0x00, 0x40)
 }
 
-/// Fills the frame (0x80..0x100) from storage: the packed pool at slot id
-/// (reserve0 | reserve1 << 112 | blockTimestampLast << 224) and totalSupply at slot id + 3.
+/// Fills the frame words 0x80..0x100 from storage: poolId, the pool word at slot poolId unpacked into
+/// reserve0, reserve1 and blockTimestampLast, and totalSupply at slot poolId + 3.
 fn _LOAD_POOL(id) -> () {
     packed = sload(id)
     mstore(0x80, id)
@@ -400,9 +407,9 @@ fn _LOAD_POOL(id) -> () {
     mstore(0x100, sload(add(id, 0x03)))
 }
 
-/// _update: Overflow() = 0x35278d12 when a new balance is above uint112; accumulates the price oracles over
-/// the time elapsed since the last update when it is > 0 and both old reserves (frame) are != 0 (TWAP_IF,
-/// _TWAP); stores the packed pool at slot id with the block timestamp; emits Sync(id, balance0, balance1).
+/// _update: Overflow() = 0x35278d12 when a new balance is above type(uint112).max; accumulates the price oracles
+/// over the time elapsed since the last update when it is > 0 and both old reserves (frame) are != 0 (TWAP_IF,
+/// _TWAP); stores the pool word at slot poolId with the block timestamp; emits Sync(id, balance0, balance1).
 fn _UPDATE_POOL(balance0, balance1) -> () {
     // Overflow() = 0x35278d12
     REQUIRE<0x35278d12>(iszero(gt(or(balance0, balance1), MASK112)))
