@@ -270,10 +270,10 @@ git checkout -- pair.bytecode src/ERC1363/ApproveAndCall.huff src/ERC1363/main.h
 
 | Function | Solidity | Huff | Saved | % |
 |---|---:|---:|---:|---:|
-| `swapInternal`, 1 hop | 42,189 | 33,049 | 9,140 | 21.7% |
-| `swapInternal`, 2 hops | 67,788 | 52,809 | 14,979 | 22.1% |
-| `swapInternal`, 1 hop, same block (no TWAP write) | 31,817 | 22,941 | 8,876 | 27.9% |
-| `swapInternal`, 2 hops, same block | 47,044 | 32,593 | 14,451 | 30.7% |
+| `swapInternal`, 1 hop | 42,189 | 33,153 | 9,036 | 21.4% |
+| `swapInternal`, 2 hops | 67,788 | 52,913 | 14,875 | 21.9% |
+| `swapInternal`, 1 hop, same block (no TWAP write) | 31,817 | 23,045 | 8,772 | 27.6% |
+| `swapInternal`, 2 hops, same block | 47,044 | 32,697 | 14,347 | 30.5% |
 | `swapExactIn`, 1 hop | 69,454 | 60,718 | 8,736 | 12.6% |
 | `swapExactIn`, 2 hops | 95,053 | 80,478 | 14,575 | 15.3% |
 | `swapToInternal`, 1 hop | 58,177 | 49,378 | 8,799 | 15.1% |
@@ -281,16 +281,16 @@ git checkout -- pair.bytecode src/ERC1363/ApproveAndCall.huff src/ERC1363/main.h
 | `swapFromInternal`, 1 hop | 53,444 | 44,674 | 8,770 | 16.4% |
 | `swapFromInternal`, 2 hops | 79,043 | 64,434 | 14,609 | 18.5% |
 | `addLiquidity` | 86,562 | 78,087 | 8,475 | 9.8% |
-| `addLiquidityInternal` | 54,286 | 45,719 | 8,567 | 15.8% |
+| `addLiquidityInternal` | 54,286 | 45,823 | 8,463 | 15.6% |
 | `removeLiquidity` | 74,888 | 68,291 | 6,597 | 8.8% |
-| `removeLiquidityInternal` | 52,923 | 45,490 | 7,433 | 14.0% |
+| `removeLiquidityInternal` | 52,923 | 45,594 | 7,329 | 13.8% |
 | `deposit` | 33,777 | 31,822 | 1,955 | 5.8% |
 | `withdraw` | 28,562 | 27,055 | 1,507 | 5.3% |
-| `transfer` | 17,918 | 15,602 | 2,316 | 12.9% |
-| `transferFrom` (spends an allowance) | 26,324 | 22,993 | 3,331 | 12.7% |
-| `approve` (new allowance) | 28,890 | 27,264 | 1,626 | 5.6% |
-| `setOperator` (new operator) | 28,399 | 26,877 | 1,522 | 5.4% |
-| Runtime bytecode (bytes) | 15,647 | 12,851 | 2,796 | 17.9% |
+| `transfer` | 17,918 | 15,706 | 2,212 | 12.3% |
+| `transferFrom` (spends an allowance) | 26,324 | 23,097 | 3,227 | 12.3% |
+| `approve` (new allowance) | 28,890 | 27,368 | 1,522 | 5.3% |
+| `setOperator` (new operator) | 28,399 | 26,981 | 1,418 | 5.0% |
+| Runtime bytecode (bytes) | 15,647 | 12,872 | 2,775 | 17.7% |
 
 <details>
 <summary>View functions</summary>
@@ -313,8 +313,8 @@ Against the pairs, through the bot's Solidity helpers (as in the table above, so
 
 | Scenario | Huff pair | UniswapV2 | Vault (Solidity) | Vault (Huff) | Huff vault vs Huff pair | Huff vault vs UniswapV2 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | 44,423 | **35,283** | 24,812 (41.3%) | 37,637 (51.6%) |
-| 2 hops, internal balances | 103,283 | 128,933 | 70,576 | **55,597** | 47,686 (46.2%) | 73,336 (56.9%) |
+| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | 44,423 | **35,387** | 24,708 (41.1%) | 37,533 (51.5%) |
+| 2 hops, internal balances | 103,283 | 128,933 | 70,576 | **55,701** | 47,582 (46.1%) | 73,232 (56.8%) |
 | 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,837 | **63,101** | -3,006 (-5.0%) | 9,819 (13.5%) |
 | 2 hops, pull and push | 103,283 | 128,933 | 97,990 | **83,415** | 19,868 (19.2%) | 45,518 (35.3%) |
 
