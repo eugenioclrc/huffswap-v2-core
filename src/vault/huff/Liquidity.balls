@@ -119,7 +119,8 @@ fn _MINT_FIRST() -> () {
     // InsufficientLiquidityMinted() = 0xd226f9d4
     REQUIRE<0xd226f9d4>(gt(root, MINIMUM_LIQUIDITY))
     mstore(0x160, sub(root, MINIMUM_LIQUIDITY))
-    sstore(add(id, 0x03), MINIMUM_LIQUIDITY)
+    // the supply the shares add to: _MINT_TAIL writes MINIMUM_LIQUIDITY + shares in one sstore
+    mstore(0x100, MINIMUM_LIQUIDITY)
     _CREDIT(0x00, id, MINIMUM_LIQUIDITY)
     _EMIT_TRANSFER(0x00, 0x00, id, MINIMUM_LIQUIDITY)
 }
@@ -135,14 +136,14 @@ fn _MINT_NEXT() -> () {
     mstore(0x160, shares)
 }
 
+/// supply (0x100) is the pool's, loaded by _LOAD_POOL, or MINIMUM_LIQUIDITY after a first mint.
 fn _MINT_TAIL() -> () {
     id = mload(0x80)
     shares = mload(0x160)
-    slot = add(id, 0x03)
-    supply = sload(slot)
+    supply = mload(0x100)
     updated = add(supply, shares)
     PANIC_IF<0x11>(lt(updated, supply))
-    sstore(slot, updated)
+    sstore(add(id, 0x03), updated)
     _CREDIT(caller(), id, shares)
     _EMIT_TRANSFER(0x00, caller(), id, shares)
 }
