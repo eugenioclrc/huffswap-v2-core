@@ -23,6 +23,7 @@
 #define constant ALLOWANCE_TAG = 0x20000000000000000000000000000000000000000
 #define constant OPERATOR_TAG = 0x30000000000000000000000000000000000000000
 #define constant MASK112 = 0xffffffffffffffffffffffffffff
+#define constant HIGH96 = 0xffffffffffffffffffffffff0000000000000000000000000000000000000000
 #define constant MINIMUM_LIQUIDITY = 0x3e8
 #define constant IID_ERC6909 = 0x0f632fb300000000000000000000000000000000000000000000000000000000
 #define constant IID_ERC165 = 0x01ffc9a700000000000000000000000000000000000000000000000000000000
@@ -62,6 +63,24 @@
     0xab143c06 0x00 mstore // `Reentrancy()`.
     0x04 0x1c revert
     ok:
+}
+
+/// The first hop's input checks as one branch: [amount, tokenOut, ok] -> [amount]. When ok is 0 it finds the
+/// first failed check in the reference's order: path[1] with dirty upper bits (empty revert, the decoder on
+/// access), amount == 0 (InsufficientInputAmount()), amount above uint112 (Overflow()).
+#define macro FIRST_HOP_CHECKS() = takes(3) returns(1) {
+    ok jumpi
+    0xa0 shr iszero clean jumpi
+    0x00 dup1 revert
+    clean:
+    nonzero jumpi
+    0x098fb561 0x00 mstore
+    0x04 0x1c revert
+    nonzero:
+    0x35278d12 0x00 mstore
+    0x04 0x1c revert
+    ok:
+    pop
 }
 
 /// Runs the hops of the path from the calldata position of path[0] (already checked) to that of the last
@@ -1645,23 +1664,27 @@
 }
 
 #define macro _HOPS_START() = takes(2) returns(4) {
-    // takes:                      [amountIn, pos]
-    swap1                       // [pos, amountIn]
-    0x20                        // [pos, amountIn, 0x20]
-    dup3                        // [pos, amountIn, 0x20, pos]
-    add                         // [pos, amountIn, nextPos]
-    swap2                       // [nextPos, amountIn, pos]
-    dup3                        // [nextPos, amountIn, pos, nextPos]
-    LOAD_ADDRESS()              // [nextPos, amountIn, pos, tokenOut]
-    swap1                       // [nextPos, amountIn, tokenOut, pos]
+    // takes:                      [amount, pos]
+    0x20                        // [amount, pos, 0x20]
+    dup2                        // [amount, pos, 0x20, pos]
+    add                         // [amount, pos, nextPos]
+    swap2                       // [nextPos, pos, amount]
+    dup3                        // [nextPos, pos, amount, nextPos]
+    calldataload                // [nextPos, pos, amount, tokenOut]
+    swap1                       // [nextPos, pos, tokenOut, amount]
+    dup2                        // [nextPos, pos, tokenOut, amount, tokenOut]
+    0x1                         // [nextPos, pos, tokenOut, amount, tokenOut, 0x1]
+    dup3                        // [nextPos, pos, tokenOut, amount, tokenOut, 0x1, amount]
+    sub                         // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1)]
+    dup4                        // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), tokenOut]
+    [HIGH96]                    // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), tokenOut, HIGH96]
+    and                         // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), and(HIGH96, tokenOut)]
+    or                          // [nextPos, pos, tokenOut, amount, tokenOut, or(and(HIGH96, tokenOut), sub(amount, 0x1))]
+    [MASK112]                   // [nextPos, pos, tokenOut, amount, tokenOut, or(and(HIGH96, tokenOut), sub(amount, 0x1)), MASK112]
+    gt                          // [nextPos, pos, tokenOut, amount, tokenOut, gt(MASK112, or(and(HIGH96, tokenOut), sub(amount, 0x1)))]
+    FIRST_HOP_CHECKS()          // [nextPos, pos, tokenOut, amountIn]
+    swap2                       // [nextPos, amountIn, tokenOut, pos]
     calldataload                // [nextPos, amountIn, tokenOut, tokenIn]
-    dup3                        // [nextPos, amountIn, tokenOut, tokenIn, amountIn]
-    [MASK112]                   // [nextPos, amountIn, tokenOut, tokenIn, amountIn, MASK112]
-    lt                          // [nextPos, amountIn, tokenOut, tokenIn, lt(MASK112, amountIn)]
-    iszero                      // [nextPos, amountIn, tokenOut, tokenIn, iszero(lt(MASK112, amountIn))]
-    dup4                        // [nextPos, amountIn, tokenOut, tokenIn, iszero(lt(MASK112, amountIn)), amountIn]
-    REQUIRE(0x98fb561)          // [nextPos, amountIn, tokenOut, tokenIn, iszero(lt(MASK112, amountIn))]
-    REQUIRE(0x35278d12)         // [nextPos, amountIn, tokenOut, tokenIn]
     // returns:                    [nextPos, amountIn, tokenOut, tokenIn]
 }
 

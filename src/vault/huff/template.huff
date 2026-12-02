@@ -23,6 +23,7 @@
 #define constant ALLOWANCE_TAG = 0x20000000000000000000000000000000000000000
 #define constant OPERATOR_TAG = 0x30000000000000000000000000000000000000000
 #define constant MASK112 = 0xffffffffffffffffffffffffffff
+#define constant HIGH96 = 0xffffffffffffffffffffffff0000000000000000000000000000000000000000
 #define constant MINIMUM_LIQUIDITY = 0x3e8
 #define constant IID_ERC6909 = 0x0f632fb300000000000000000000000000000000000000000000000000000000
 #define constant IID_ERC165 = 0x01ffc9a700000000000000000000000000000000000000000000000000000000
@@ -62,6 +63,24 @@
     0xab143c06 0x00 mstore // `Reentrancy()`.
     0x04 0x1c revert
     ok:
+}
+
+/// The first hop's input checks as one branch: [amount, tokenOut, ok] -> [amount]. When ok is 0 it finds the
+/// first failed check in the reference's order: path[1] with dirty upper bits (empty revert, the decoder on
+/// access), amount == 0 (InsufficientInputAmount()), amount above uint112 (Overflow()).
+#define macro FIRST_HOP_CHECKS() = takes(3) returns(1) {
+    ok jumpi
+    0xa0 shr iszero clean jumpi
+    0x00 dup1 revert
+    clean:
+    nonzero jumpi
+    0x098fb561 0x00 mstore
+    0x04 0x1c revert
+    nonzero:
+    0x35278d12 0x00 mstore
+    0x04 0x1c revert
+    ok:
+    pop
 }
 
 /// Runs the hops of the path from the calldata position of path[0] (already checked) to that of the last

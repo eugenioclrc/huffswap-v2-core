@@ -4,6 +4,7 @@ extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
 extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)
+extern FIRST_HOP_CHECKS() stack(3, 1) writes(CONTROL_FLOW, MEMORY)
 extern HOPS() stack(3, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern SWAP_TWAP_IF() stack(3, 0) writes(CONTROL_FLOW, STORAGE)
 extern HOP_BY_DIRECTION() stack(4, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
@@ -13,6 +14,7 @@ extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
 extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
 
 const MASK112
+const HIGH96
 const SYNC_EVENT
 const SWAP_EVENT
 
@@ -134,13 +136,12 @@ fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
 
 /// Before the first hop: path[1] (checked) and the amount checks, which only the first hop needs (every later
 /// hop gets the previous output, in [1, reserveOut) and so below 2^112).
-fn _HOPS_START(pos, amountIn) -> (tokenIn, tokenOut, amountIn, nextPos) {
+fn _HOPS_START(pos, amount) -> (tokenIn, tokenOut, amountIn, nextPos) {
     nextPos = add(pos, 0x20)
-    tokenOut = LOAD_ADDRESS(nextPos)
-    // InsufficientInputAmount() = 0x098fb561
-    REQUIRE<0x098fb561>(amountIn)
-    // Overflow() = 0x35278d12
-    REQUIRE<0x35278d12>(iszero(gt(amountIn, MASK112)))
+    tokenOut = calldataload(nextPos)
+    // path[1] clean (no bit above 160) and 1 <= amount <= 2^112 - 1, as one comparison: amount - 1 wraps
+    // to 2^256 - 1 for 0, and any dirty bit makes the or at least 2^160
+    amountIn = FIRST_HOP_CHECKS(lt(or(sub(amount, 0x01), and(tokenOut, HIGH96)), MASK112), tokenOut, amount)
     tokenIn = calldataload(pos)
 }
 
