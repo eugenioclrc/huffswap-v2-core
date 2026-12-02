@@ -69,18 +69,20 @@
     ok:
 }
 
-/// Runs the hops of the path from the calldata position of path[0] to that of the last element:
-/// [amountIn, last, pos] -> [amountOut]. Each hop reads path[i + 1], so the loop ends once pos reaches last.
+/// Runs the hops of the path from the calldata position of path[0] (already checked) to that of the last
+/// element: [last, amountIn, pos] -> [amountOut]. The path has two elements or more (InvalidPath), so the
+/// first hop always runs; each hop leaves its tokenOut as the next tokenIn, and the loop ends once the
+/// position of tokenOut reaches last.
 #define macro HOPS() = takes(3) returns(1) {
-    // takes: [amount, last, pos]
+    // takes: [last, amount, pos]
+    _HOPS_START()                        // [last, pos, amount, tokenOut, tokenIn]
     loop:
-        dup2 dup2 lt iszero done jumpi   // pos >= last: no hop left
-        dup3 dup2 _SWAP_HOP()            // [amount, last, pos, amountOut]
-        swap3 pop                        // [amountOut, last, pos]
-        0x20 add                         // [amountOut, last, pos + 32]
+        _HOP()                           // [last, pos, tokenOut, amountOut]
+        dup4 dup4 lt iszero done jumpi   // pos >= last: no hop left
+        _HOP_NEXT()                      // [last, pos + 32, amountOut, path[i + 2], tokenOut]
         loop jump
     done:
-        pop pop
+        swap3 pop pop pop
 }
 
 /// One hop in the pool's direction (_HOP_01 when tokenIn < tokenOut, else _HOP_10), so neither side needs a

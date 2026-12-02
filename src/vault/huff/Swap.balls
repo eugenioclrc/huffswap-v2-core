@@ -133,16 +133,28 @@ fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
     _EMIT_SWAP(0x00, amountIn, amountOut, 0x00, id)
 }
 
-/// One hop from path[i] (at pos) to path[i + 1] with amountIn; returns the amount out. Equal tokens take
-/// the 1-to-0 side, whose pool (token, token) has no reserves.
-fn _SWAP_HOP(pos, amountIn) -> (amountOut) {
-    tokenIn = calldataload(pos)
-    tokenOut = LOAD_ADDRESS(add(pos, 0x20))
+/// Before the first hop: path[1] (checked) and the amount checks, which only the first hop needs (every later
+/// hop gets the previous output, in [1, reserveOut) and so below 2^112).
+fn _HOPS_START(pos, amountIn) -> (tokenIn, tokenOut, amountIn, nextPos) {
+    nextPos = add(pos, 0x20)
+    tokenOut = LOAD_ADDRESS(nextPos)
     // InsufficientInputAmount() = 0x098fb561
     REQUIRE<0x098fb561>(amountIn)
     // Overflow() = 0x35278d12
     REQUIRE<0x35278d12>(iszero(gt(amountIn, MASK112)))
+    tokenIn = calldataload(pos)
+}
+
+/// One hop; tokenOut stays for the next one. Equal tokens take the 1-to-0 side, whose pool (token, token)
+/// has no reserves.
+fn _HOP(tokenIn, tokenOut, amountIn) -> (amountOut, tokenOut) {
     amountOut = HOP_BY_DIRECTION(lt(tokenIn, tokenOut), tokenIn, tokenOut, amountIn)
+}
+
+/// Between hops: the last output becomes the next input and path[i + 2] is read (checked).
+fn _HOP_NEXT(amountIn, tokenIn, pos) -> (tokenIn, tokenOut, amountIn, nextPos) {
+    nextPos = add(pos, 0x20)
+    tokenOut = LOAD_ADDRESS(nextPos)
 }
 
 fn _FINISH(amountOut) -> () {
@@ -159,7 +171,7 @@ fn SWAP_INTERNAL() -> () {
     _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)
-    amountOut = HOPS(firstPos, lastPos, amountIn)
+    amountOut = HOPS(firstPos, amountIn, lastPos)
     REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
     // the last element was checked by the last hop
     _CREDIT(caller(), calldataload(lastPos), amountOut)
@@ -173,7 +185,7 @@ fn SWAP_TO_INTERNAL() -> () {
     LOCK()
     _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
-    amountOut = HOPS(firstPos, lastPos, received)
+    amountOut = HOPS(firstPos, received, lastPos)
     REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
     _CREDIT(caller(), calldataload(lastPos), amountOut)
     _FINISH(amountOut)
@@ -188,7 +200,7 @@ fn SWAP_EXACT_IN() -> () {
     _CHECK_TIMING(calldataload(0x84), firstPos, lastPos)
     _CHECK_TO(receiver)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
-    amountOut = HOPS(firstPos, lastPos, received)
+    amountOut = HOPS(firstPos, received, lastPos)
     REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
     ERC20_TRANSFER(calldataload(lastPos), receiver, amountOut)
     _FINISH(amountOut)
@@ -204,7 +216,7 @@ fn SWAP_FROM_INTERNAL() -> () {
     _CHECK_TO(receiver)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)
-    amountOut = HOPS(firstPos, lastPos, amountIn)
+    amountOut = HOPS(firstPos, amountIn, lastPos)
     REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
     ERC20_TRANSFER(calldataload(lastPos), receiver, amountOut)
     _FINISH(amountOut)
