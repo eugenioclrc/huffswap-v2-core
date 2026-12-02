@@ -1,0 +1,189 @@
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
+extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
+extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
+extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
+extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
+extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)
+extern HOPS() stack(0, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+extern TERNARY() stack(3, 1)
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
+extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)
+extern _CREDIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
+extern _DEBIT() stack(3, 0) writes(CONTROL_FLOW, STORAGE, MEMORY)
+extern _UPDATE_POOL() stack(2, 0) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
+
+const MASK112
+const SWAP_EVENT
+
+// Per-call frame (the pool part is the one Liquidity.balls uses, _UPDATE_POOL reads it):
+//   0x80 pool id   0xa0 reserve0   0xc0 reserve1   0xe0 blockTimestampLast
+//   0x180 calldata position of path[i]   0x1a0 position of the last element   0x1c0 amount on the way
+//   0x1e0 zeroForOne of the current hop   0x200 amount in of the current hop
+// Every path element is read with a dirty-bits check (empty revert, like Solidity's decoder on access)
+// before it can reach a hash: a token with bit 160+ set could make keccak(token0 . token1) equal the
+// preimage of a balance slot (owner | BALANCE_TAG . id) and the hop would overwrite that balance.
+// path[0] is checked before the debit or pull, path[i + 1] before hop i runs: the reference's order.
+
+/// The decoder's checks for (address[] path, ...) with headSize bytes of arguments, empty revert on any miss.
+fn _DECODE_PATH(headSize) -> () {
+    REVERT_EMPTY_IF(lt(calldatasize(), headSize))
+    arrayOffset = calldataload(0x04)
+    REVERT_EMPTY_IF(gt(arrayOffset, 0xffffffffffffffff))
+    arrayPos = add(arrayOffset, 0x04)
+    REVERT_EMPTY_IF(iszero(lt(add(arrayPos, 0x1f), calldatasize())))
+    count = calldataload(arrayPos)
+    REVERT_EMPTY_IF(gt(count, 0xffffffffffffffff))
+    firstPos = add(arrayPos, 0x20)
+    REVERT_EMPTY_IF(gt(add(firstPos, shl(0x05, count)), calldatasize()))
+    mstore(0x180, firstPos)
+    // count 0 wraps to a position below firstPos: the length check sees it as no hop
+    mstore(0x1a0, add(firstPos, shl(0x05, sub(count, 0x01))))
+}
+
+fn _CHECK_TIMING(deadline) -> () {
+    // Expired() = 0x203d82d8
+    REQUIRE<0x203d82d8>(iszero(gt(timestamp(), deadline)))
+    // InvalidPath() = 0x20db8267: fewer than two elements
+    REQUIRE<0x20db8267>(gt(mload(0x1a0), mload(0x180)))
+}
+
+/// to == address(this) reverts InvalidReceiver() = 0x1e4ec46b
+fn _CHECK_TO(to) -> () {
+    REQUIRE<0x1e4ec46b>(iszero(eq(to, address())))
+}
+
+fn _FIRST_TOKEN() -> (token) {
+    token = LOAD_ADDRESS(mload(0x180))
+}
+
+/// Already checked as path[i + 1] by the last hop.
+fn _LAST_TOKEN() -> (token) {
+    token = calldataload(mload(0x1a0))
+}
+
+/// Prices the hop against the pool in the frame: the amount out replaces the amount in at 0x1c0 (the old
+/// one moves to 0x200).
+fn _QUOTE() -> () {
+    zeroForOne = mload(0x1e0)
+    amountIn = mload(0x1c0)
+    reserveIn = TERNARY(mload(0xa0), zeroForOne, mload(0xc0))
+    reserveOut = TERNARY(mload(0xc0), zeroForOne, mload(0xa0))
+    // InsufficientLiquidity() = 0xbb55fd27
+    REQUIRE<0xbb55fd27>(and(lt(0x00, reserveIn), lt(0x00, reserveOut)))
+    withFee = mul(amountIn, 0x3e5)
+    amountOut = div(mul(withFee, reserveOut), add(mul(reserveIn, 0x3e8), withFee))
+    // InsufficientOutputAmount() = 0x42301c23
+    REQUIRE<0x42301c23>(amountOut)
+    mstore(0x200, amountIn)
+    mstore(0x1c0, amountOut)
+}
+
+/// Writes the new reserves (the branch not taken may wrap: its value is discarded).
+fn _APPLY() -> () {
+    zeroForOne = mload(0x1e0)
+    amountIn = mload(0x200)
+    amountOut = mload(0x1c0)
+    reserve0 = mload(0xa0)
+    reserve1 = mload(0xc0)
+    _UPDATE_POOL(
+        TERNARY(add(reserve0, amountIn), zeroForOne, sub(reserve0, amountOut)),
+        TERNARY(sub(reserve1, amountOut), zeroForOne, add(reserve1, amountIn))
+    )
+}
+
+/// Swap(id, caller, amount0In, amount1In, amount0Out, amount1Out)
+fn _EMIT_SWAP() -> () {
+    zeroForOne = mload(0x1e0)
+    amountIn = mload(0x200)
+    amountOut = mload(0x1c0)
+    mstore(0x00, TERNARY(amountIn, zeroForOne, 0x00))
+    mstore(0x20, TERNARY(0x00, zeroForOne, amountIn))
+    mstore(0x40, TERNARY(0x00, zeroForOne, amountOut))
+    mstore(0x60, TERNARY(amountOut, zeroForOne, 0x00))
+    log3(0x00, 0x80, SWAP_EVENT, mload(0x80), caller())
+}
+
+/// One hop from path[i] to path[i + 1] with the amount at 0x1c0; reads the pool afresh.
+fn _SWAP_HOP() -> () {
+    hopPos = mload(0x180)
+    amountIn = mload(0x1c0)
+    tokenIn = calldataload(hopPos)
+    tokenOut = LOAD_ADDRESS(add(hopPos, 0x20))
+    // InsufficientInputAmount() = 0x098fb561
+    REQUIRE<0x098fb561>(amountIn)
+    // Overflow() = 0x35278d12
+    REQUIRE<0x35278d12>(iszero(gt(amountIn, MASK112)))
+    zeroForOne = lt(tokenIn, tokenOut)
+    mstore(0x00, TERNARY(tokenIn, zeroForOne, tokenOut))
+    mstore(0x20, TERNARY(tokenOut, zeroForOne, tokenIn))
+    id = sha3(0x00, 0x40)
+    packed = sload(id)
+    mstore(0x80, id)
+    mstore(0xa0, and(packed, MASK112))
+    mstore(0xc0, and(shr(0x70, packed), MASK112))
+    mstore(0xe0, shr(0xe0, packed))
+    mstore(0x1e0, zeroForOne)
+    _QUOTE()
+    _APPLY()
+    _EMIT_SWAP()
+}
+
+fn _ROUTE(amountIn, amountOutMin) -> () {
+    mstore(0x1c0, amountIn)
+    HOPS()
+    REQUIRE<0x42301c23>(iszero(lt(mload(0x1c0), amountOutMin)))
+}
+
+fn _FINISH() -> () {
+    mstore(0x00, mload(0x1c0))
+    UNLOCK()
+    return(0x00, 0x20)
+}
+
+fn SWAP_INTERNAL() -> () {
+    _DECODE_PATH(0x84)
+    LOCK()
+    _CHECK_TIMING(calldataload(0x64))
+    first = _FIRST_TOKEN()
+    _DEBIT(caller(), first, calldataload(0x24))
+    _ROUTE(calldataload(0x24), calldataload(0x44))
+    _CREDIT(caller(), _LAST_TOKEN(), mload(0x1c0))
+    _FINISH()
+}
+
+fn SWAP_TO_INTERNAL() -> () {
+    _DECODE_PATH(0x84)
+    LOCK()
+    _CHECK_TIMING(calldataload(0x64))
+    first = _FIRST_TOKEN()
+    received = _PULL(first, calldataload(0x24))
+    _ROUTE(received, calldataload(0x44))
+    _CREDIT(caller(), _LAST_TOKEN(), mload(0x1c0))
+    _FINISH()
+}
+
+fn SWAP_EXACT_IN() -> () {
+    _DECODE_PATH(0xa4)
+    receiver = CALLDATA_ADDRESS<0x64>()
+    LOCK()
+    _CHECK_TIMING(calldataload(0x84))
+    _CHECK_TO(receiver)
+    first = _FIRST_TOKEN()
+    received = _PULL(first, calldataload(0x24))
+    _ROUTE(received, calldataload(0x44))
+    ERC20_TRANSFER(_LAST_TOKEN(), calldataload(0x64), mload(0x1c0))
+    _FINISH()
+}
+
+fn SWAP_FROM_INTERNAL() -> () {
+    _DECODE_PATH(0xa4)
+    receiver = CALLDATA_ADDRESS<0x64>()
+    LOCK()
+    _CHECK_TIMING(calldataload(0x84))
+    _CHECK_TO(receiver)
+    first = _FIRST_TOKEN()
+    _DEBIT(caller(), first, calldataload(0x24))
+    _ROUTE(calldataload(0x24), calldataload(0x44))
+    ERC20_TRANSFER(_LAST_TOKEN(), calldataload(0x64), mload(0x1c0))
+    _FINISH()
+}

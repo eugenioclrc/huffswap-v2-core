@@ -96,7 +96,7 @@ while read -r sig; do
 done < <(sed -n 's/^#define function \([^ ]*\) .*/\1/p' src/LPToken.huff)
 
 # vault: Huff port of src/vault/*.sol (the reference)
-VAULT=(Slots Ledger Liquidity Views)
+VAULT=(Slots Ledger Liquidity Swap Views)
 for f in "${VAULT[@]}"; do balls_cached src/vault/huff "$f"; done
 assemble src/vault/huff "${VAULT[@]}"
 $HNC -b src/Vault.huff >/dev/null

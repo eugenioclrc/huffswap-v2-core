@@ -52,6 +52,26 @@
     clean:
 }
 
+/// Reads an address from calldata at a computed position; dirty upper bits revert with empty data.
+#define macro LOAD_ADDRESS() = takes(1) returns(1) {
+    // [pos]
+    calldataload
+    dup1 0xa0 shr iszero clean jumpi
+    0x00 dup1 revert
+    clean:
+}
+
+/// Runs the hops of the path: frame 0x180 = calldata position of path[i], 0x1a0 = position of the last
+/// element, 0x1c0 = amount; each hop reads path[i + 1], so the loop ends once i reaches the last element.
+#define macro HOPS() = takes(0) returns(0) {
+    loop:
+        0x1a0 mload 0x180 mload lt iszero done jumpi   // position of path[i] >= last: no hop left
+        _SWAP_HOP()
+        0x180 mload 0x20 add 0x180 mstore
+        loop jump
+    done:
+}
+
 /// Reverts with empty data when the condition is true (malformed argument, like Solidity's decoder).
 #define macro REVERT_EMPTY_IF() = takes(1) returns(0) {
     // [cond]

@@ -51,7 +51,7 @@
 
     // swapInternal(address[],uint256,uint256,uint256)
     swapInternalJump:
-      not_found jump
+      SWAP_INTERNAL()
 
     // MINIMUM_LIQUIDITY()
     jt_23:
@@ -131,17 +131,17 @@
     // swapExactIn(address[],uint256,uint256,address,uint256)
     jt_26:
       0xc2f15fb2 sub not_found jumpi
-      not_found jump
+      SWAP_EXACT_IN()
 
     // swapFromInternal(address[],uint256,uint256,address,uint256)
     jt_10:
       0xcc8dd5c9 sub not_found jumpi
-      not_found jump
+      SWAP_FROM_INTERNAL()
 
     // swapToInternal(address[],uint256,uint256,uint256)
     jt_11:
       0x17542fdd sub not_found jumpi
-      not_found jump
+      SWAP_TO_INTERNAL()
 
     // totalSupply(uint256)
     jt_29:
