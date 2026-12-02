@@ -27,6 +27,10 @@ const MINIMUM_LIQUIDITY
 //   0x80 pool id      0xa0 reserve0   0xc0 reserve1   0xe0 blockTimestampLast   0x100 totalSupply
 //   0x120 amount0     0x140 amount1   0x160 shares
 // Pool record at slot id, price0/price1 at id + 1 / id + 2, totalSupply at id + 3 (see template.huff).
+// Invariant the unchecked arithmetic below relies on: supply != 0 implies both reserves != 0. The first mint
+// leaves 1000 shares locked on address(0), which can never be burned, so the supply never returns to 0; and
+// every swap keeps amountOut < reserveOut, so a reserve never reaches 0 either. Amounts and reserves are
+// uint112 (checked by Overflow() before any of this runs), so a product of two of them fits in 224 bits.
 
 fn _SORTED_POOL_ID(token0, token1) -> (id) {
     // UnsortedTokens() = 0x8c8854ea: token0 >= token1 or token0 == 0
@@ -49,8 +53,11 @@ fn _OPTIMAL(desired0, desired1, out) -> () {
     reserve0 = mload(0xa0)
     reserve1 = mload(0xc0)
     supply = mload(0x100)
+    // mul: desired0 and reserve1 are uint112, so < 2^224; div: reserve0 can only be 0 while supply is 0, and
+    // then useFirst is true and the quotient is not used
     amount1Optimal = div(mul(desired0, reserve1), reserve0)
     useFirst = or(iszero(supply), iszero(gt(amount1Optimal, desired1)))
+    // same bounds as above for desired1 * reserve0 / reserve1
     mstore(out, TERNARY(desired0, useFirst, div(mul(desired1, reserve0), reserve1)))
     mstore(add(out, 0x20), TERNARY(amount1Optimal, and(useFirst, lt(0x00, supply)), desired1))
 }
@@ -96,6 +103,8 @@ fn _REPAIR() -> () {
     paired1 = mload(0x140)
     REQUIRE<0x7a1689ac>(iszero(lt(paired0, calldataload(0x84))))
     REQUIRE<0x79d1b9c9>(iszero(lt(paired1, calldataload(0xa4))))
+    // sub: _OPTIMAL returns, for each side, either the amount it was given or a smaller one (when side 1
+    // is capped by desired1, amount0 = desired1 * reserve0 / reserve1 < desired0), so paired <= received
     CREDIT_EXCESS_IF_ANY(sub(received0, paired0), calldataload(0x04))
     CREDIT_EXCESS_IF_ANY(sub(received1, paired1), calldataload(0x24))
 }
@@ -104,6 +113,7 @@ fn _MINT_FIRST() -> () {
     id = mload(0x80)
     // PoolIdCollision() = 0xea27a58b: uint256(id) <= type(uint160).max
     REQUIRE<0xea27a58b>(gt(id, 0xffffffffffffffffffffffffffffffffffffffff))
+    // mul: both amounts are uint112 (checked by Overflow()), the product is < 2^224
     root = SQRT(mul(mload(0x120), mload(0x140)))
     // InsufficientLiquidityMinted() = 0xd226f9d4
     REQUIRE<0xd226f9d4>(gt(root, MINIMUM_LIQUIDITY))
@@ -115,7 +125,8 @@ fn _MINT_FIRST() -> () {
 
 fn _MINT_NEXT() -> () {
     supply = mload(0x100)
-    // the reference multiplies with checked arithmetic
+    // the reference multiplies with checked arithmetic (_MULC); the divisions are by reserves that are != 0
+    // because supply != 0
     shares0 = div(_MULC(mload(0x120), supply), mload(0xa0))
     shares1 = div(_MULC(mload(0x140), supply), mload(0xc0))
     shares = MIN(shares0, shares1)

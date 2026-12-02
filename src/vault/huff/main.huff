@@ -137,7 +137,7 @@
     skip:
 }
 
-/// Credits the unpaired rest of a pull and emits its Transfer, unless there is none: [excess, token]
+/// Credits the unpaired rest of a pull and emits its Transfer, unless there is none: [token, excess]
 #define macro CREDIT_EXCESS_IF_ANY() = takes(2) returns(0) {
     dup1 iszero none jumpi
     _CREDIT_EXCESS()
@@ -147,7 +147,7 @@
     done:
 }
 
-/// Accumulates the price oracles when cond (time passed and both old reserves are set): [cond, elapsed]
+/// Accumulates the price oracles when cond (time passed and both old reserves are set): [elapsed, cond]
 #define macro TWAP_IF() = takes(2) returns(0) {
     iszero none jumpi
     _TWAP()
