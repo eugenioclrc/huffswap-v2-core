@@ -5,7 +5,7 @@ extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern LOAD_ADDRESS() stack(1, 1) writes(CONTROL_FLOW)
 extern HOPS() stack(3, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
-extern SWAP_TWAP_IF() stack(5, 0) writes(CONTROL_FLOW, STORAGE)
+extern SWAP_TWAP_IF() stack(3, 0) writes(CONTROL_FLOW, STORAGE)
 extern HOP_BY_DIRECTION() stack(4, 1) writes(CONTROL_FLOW, STORAGE, MEMORY, RECEIPT_LOGS)
 extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
 extern _PULL() stack(2, 1) writes(CONTROL_FLOW, STORAGE, MEMORY)
@@ -67,7 +67,9 @@ fn _QUOTE(amountIn, reserveIn, reserveOut) -> (amountOut) {
 }
 
 /// Price oracles of the pool before the swap (see SWAP_TWAP_IF).
-fn _SWAP_TWAP(elapsed, id, reserve0, reserve1) -> () {
+fn _SWAP_TWAP(elapsed, id, packed) -> () {
+    reserve0 = and(packed, MASK112)
+    reserve1 = and(shr(0x70, packed), MASK112)
     slot0 = add(id, 0x01)
     slot1 = add(id, 0x02)
     sstore(slot0, add(sload(slot0), mul(div(shl(0x70, reserve1), reserve0), elapsed)))
@@ -96,11 +98,9 @@ fn _EMIT_SWAP(amount0In, amount1In, amount0Out, amount1Out, id) -> () {
 fn _SWAP_UPDATE(id, packed, balance0, balance1) -> () {
     // Overflow() = 0x35278d12
     REQUIRE<0x35278d12>(iszero(gt(or(balance0, balance1), MASK112)))
-    reserve0 = and(packed, MASK112)
-    reserve1 = and(shr(0x70, packed), MASK112)
-    // uint32 arithmetic: the elapsed time wraps mod 2^32
-    elapsed = and(sub(timestamp(), shr(0xe0, packed)), 0xffffffff)
-    SWAP_TWAP_IF(and(lt(0x00, elapsed), lt(0x00, mul(reserve0, reserve1))), elapsed, id, reserve0, reserve1)
+    // uint32 arithmetic: the elapsed time wraps mod 2^32. _QUOTE required both old reserves, so of the
+    // reference's TWAP conditions only the elapsed time is left to test.
+    SWAP_TWAP_IF(and(sub(timestamp(), shr(0xe0, packed)), 0xffffffff), id, packed)
     _STORE_POOL(id, balance0, balance1)
 }
 

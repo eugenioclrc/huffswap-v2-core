@@ -84,14 +84,14 @@
     done:
 }
 
-/// Accumulates the price oracles of a swapped pool when cond (time passed and both old reserves are set):
-/// [reserve1, reserve0, id, elapsed, cond]
-#define macro SWAP_TWAP_IF() = takes(5) returns(0) {
-    iszero none jumpi
+/// Accumulates the price oracles of a swapped pool unless no time passed (the swap already required both
+/// old reserves): [packed, id, elapsed]
+#define macro SWAP_TWAP_IF() = takes(3) returns(0) {
+    dup1 iszero none jumpi
     _SWAP_TWAP()
     done jump
     none:
-    pop pop pop pop
+    pop pop pop
     done:
 }
 
