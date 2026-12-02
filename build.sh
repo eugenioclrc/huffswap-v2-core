@@ -108,7 +108,7 @@ while read -r sig; do
   sel=$(cast sig "$sig")
   bucket=$(( ((sel * 3571) >> 29) & 31 ))
   if [[ $seen == *" $bucket "* ]]; then echo "vault dispatcher: $sig collides in bucket $bucket, pick a new hash in src/Vault.huff" >&2; exit 1; fi
-  if ! grep -q "$sel sub not_found jumpi" src/Vault.huff; then echo "vault dispatcher: $sig ($sel) has no jumptable entry in src/Vault.huff" >&2; exit 1; fi
+  if ! grep -q "$sel sub callvalue or not_found jumpi" src/Vault.huff; then echo "vault dispatcher: $sig ($sel) has no jumptable entry in src/Vault.huff" >&2; exit 1; fi
   seen+="$bucket "
 done < <(sed -n 's/^#define function \([^ ]*\) .*/\1/p' src/Vault.huff)
 

@@ -165,7 +165,8 @@ fn _FINISH(amountOut) -> () {
 
 fn SWAP_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
-    lastPos = _DECODE_PATH(firstPos, lt(calldatasize(), 0x84))
+    // the dispatcher sends swapInternal here before any callvalue check: nonpayable is tested with the decoder
+    lastPos = _DECODE_PATH(firstPos, or(callvalue(), lt(calldatasize(), 0x84)))
     // no external call: the lock is only checked (see CHECK_UNLOCKED)
     CHECK_UNLOCKED()
     _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
