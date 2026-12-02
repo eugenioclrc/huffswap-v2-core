@@ -6,7 +6,8 @@
 //   _ADD_PREPARE + _FINISH_ADD                     _add (before and after the payment)
 //   _PULL_PAIRED + _REPAIR + _CREDIT_EXCESS        _pullPaired, _creditExcess
 //   _OPTIMAL                                       _optimalAmounts (Uniswap V2 Router's _addLiquidity)
-//   _MINT_SHARES + _FIRST / _NEXT / _TAIL          _mintShares
+//   _MINT_SHARES, _MINT_FIRST, _MINT_NEXT,         _mintShares
+//     _MINT_TAIL
 //   _REMOVE + _REMOVE_AMOUNTS + _BURN              _remove
 //   _SORTED_POOL_ID                                _sortedPoolId + poolId
 //   _LOAD_POOL                                     `Pool memory p = pools[id]` and totalSupply[id]
@@ -17,6 +18,7 @@
 //                    and the branch macros (BALLS has no if/else, so every branch is a hand-written macro there
 //                    that calls back into a fn of this file)
 //   Ledger.balls     _PULL, _CREDIT, _DEBIT, _EMIT_TRANSFER (the VaultLedger helpers)
+//   Slots.balls      BALANCE_SLOT, the balance slot hash _CREDIT and _DEBIT use
 //   src/libraries    REQUIRE (Errors.huff), LOCK / UNLOCK (ReentrancyGuard.huff), TERNARY / SQRT / MIN
 //                    (SafeMath.huff), ERC20_TRANSFER (SafeERC20.huff: solady safeTransfer)
 // BALLS writes the macros of Liquidity.huff in alphabetical order, so the order of the fns below is only for
@@ -67,7 +69,7 @@ const MINIMUM_LIQUIDITY
 //     0x140 amount1            (same)
 //     0x160 shares             the shares a mint credits to the caller (_MINT_FIRST / _MINT_NEXT)
 // Storage (see template.huff): the packed pool at slot id, price0/price1CumulativeLast at id + 1 / id + 2,
-// totalSupply[id] at id + 3, balances through BALANCE_SLOT (Ledger.balls via _CREDIT / _DEBIT).
+// totalSupply[id] at id + 3, balances at BALANCE_SLOT (Slots.balls), written by _CREDIT / _DEBIT.
 //
 // The frame is read once and trusted across the token calls of addLiquidity: the reference re-reads
 // totalSupply after its pulls, but every function that writes a pool or a supply holds or checks the lock
@@ -147,7 +149,8 @@ fn REMOVE_LIQUIDITY() -> () {
 }
 
 /// removeLiquidityInternal: same calldata, checks and return data as removeLiquidity, but both amounts are
-/// credited to the caller's internal balances, with no Transfer event (the reference's _credit emits none).
+/// credited to the caller's internal balances (Panic(0x11) if one overflows, the reference's checked +=),
+/// with no Transfer event (the reference's _credit emits none).
 fn REMOVE_LIQUIDITY_INTERNAL() -> () {
     token0 = calldataload(0x04)
     token1 = calldataload(0x24)
