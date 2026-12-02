@@ -89,11 +89,13 @@
 /// position of tokenOut reaches last.
 #define macro HOPS() = takes(3) returns(1) {
     // takes: [last, amount, pos]
-    _HOPS_START()                        // [last, pos, amount, tokenOut, tokenIn]
+    _HOPS_START()                        // [last, pos, tokenOut, amount, tokenOut, tokenIn]
     loop:
-        _HOP()                           // [last, pos, tokenOut, amountOut]
+        dup2 dup2 lt                     // zeroForOne: tokenIn < tokenOut (equal tokens take the 1-to-0
+        HOP_BY_DIRECTION()               // side, whose pool (token, token) has no reserves)
+                                         // [last, pos, tokenOut, amountOut]
         dup4 dup4 lt iszero done jumpi   // pos >= last: no hop left
-        _HOP_NEXT()                      // [last, pos + 32, amountOut, path[i + 2], tokenOut]
+        _HOP_NEXT()                      // [last, pos + 32, path[i + 2], amountOut, path[i + 2], tokenOut]
         loop jump
     done:
         swap3 pop pop pop

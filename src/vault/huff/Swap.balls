@@ -135,8 +135,9 @@ fn _HOP_10(tokenIn, tokenOut, amountIn) -> (amountOut) {
 }
 
 /// Before the first hop: path[1] (checked) and the amount checks, which only the first hop needs (every later
-/// hop gets the previous output, in [1, reserveOut) and so below 2^112).
-fn _HOPS_START(pos, amount) -> (tokenIn, tokenOut, amountIn, nextPos) {
+/// hop gets the previous output, in [1, reserveOut) and so below 2^112). tokenOut comes out twice: one copy
+/// for the hop, one kept as the next tokenIn.
+fn _HOPS_START(pos, amount) -> (tokenIn, tokenOut, amountIn, tokenOut, nextPos) {
     nextPos = add(pos, 0x20)
     tokenOut = calldataload(nextPos)
     // path[1] clean (no bit above 160) and 1 <= amount <= 2^112 - 1, as one comparison: amount - 1 wraps
@@ -145,14 +146,8 @@ fn _HOPS_START(pos, amount) -> (tokenIn, tokenOut, amountIn, nextPos) {
     tokenIn = calldataload(pos)
 }
 
-/// One hop; tokenOut stays for the next one. Equal tokens take the 1-to-0 side, whose pool (token, token)
-/// has no reserves.
-fn _HOP(tokenIn, tokenOut, amountIn) -> (amountOut, tokenOut) {
-    amountOut = HOP_BY_DIRECTION(lt(tokenIn, tokenOut), tokenIn, tokenOut, amountIn)
-}
-
-/// Between hops: the last output becomes the next input and path[i + 2] is read (checked).
-fn _HOP_NEXT(amountIn, tokenIn, pos) -> (tokenIn, tokenOut, amountIn, nextPos) {
+/// Between hops: the last output becomes the next input and path[i + 2] is read (checked), twice as above.
+fn _HOP_NEXT(amountIn, tokenIn, pos) -> (tokenIn, tokenOut, amountIn, tokenOut, nextPos) {
     nextPos = add(pos, 0x20)
     tokenOut = LOAD_ADDRESS(nextPos)
 }

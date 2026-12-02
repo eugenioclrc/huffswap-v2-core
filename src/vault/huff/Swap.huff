@@ -268,42 +268,31 @@
     // returns:                    []
 }
 
-#define macro _HOP() = takes(3) returns(2) {
-    // takes:                      [amountIn, tokenOut, tokenIn]
-    swap2                       // [tokenIn, tokenOut, amountIn]
-    swap1                       // [tokenIn, amountIn, tokenOut]
-    dup3                        // [tokenIn, amountIn, tokenOut, tokenIn]
-    dup2                        // [tokenIn, amountIn, tokenOut, tokenIn, tokenOut]
-    swap4                       // [tokenOut, amountIn, tokenOut, tokenIn, tokenIn]
-    dup5                        // [tokenOut, amountIn, tokenOut, tokenIn, tokenIn, tokenOut]
-    gt                          // [tokenOut, amountIn, tokenOut, tokenIn, gt(tokenOut, tokenIn)]
-    HOP_BY_DIRECTION()          // [tokenOut, amountOut]
-    // returns:                    [tokenOut, amountOut]
-}
-
-#define macro _HOPS_START() = takes(2) returns(4) {
+#define macro _HOPS_START() = takes(2) returns(5) {
     // takes:                      [amount, pos]
-    0x20                        // [amount, pos, 0x20]
-    dup2                        // [amount, pos, 0x20, pos]
-    add                         // [amount, pos, nextPos]
-    swap2                       // [nextPos, pos, amount]
-    dup3                        // [nextPos, pos, amount, nextPos]
-    calldataload                // [nextPos, pos, amount, tokenOut]
-    swap1                       // [nextPos, pos, tokenOut, amount]
-    dup2                        // [nextPos, pos, tokenOut, amount, tokenOut]
-    0x1                         // [nextPos, pos, tokenOut, amount, tokenOut, 0x1]
-    dup3                        // [nextPos, pos, tokenOut, amount, tokenOut, 0x1, amount]
-    sub                         // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1)]
-    dup4                        // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), tokenOut]
-    [HIGH96]                    // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), tokenOut, HIGH96]
-    and                         // [nextPos, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), and(HIGH96, tokenOut)]
-    or                          // [nextPos, pos, tokenOut, amount, tokenOut, or(and(HIGH96, tokenOut), sub(amount, 0x1))]
-    [MASK112]                   // [nextPos, pos, tokenOut, amount, tokenOut, or(and(HIGH96, tokenOut), sub(amount, 0x1)), MASK112]
-    gt                          // [nextPos, pos, tokenOut, amount, tokenOut, gt(MASK112, or(and(HIGH96, tokenOut), sub(amount, 0x1)))]
-    FIRST_HOP_CHECKS()          // [nextPos, pos, tokenOut, amountIn]
-    swap2                       // [nextPos, amountIn, tokenOut, pos]
-    calldataload                // [nextPos, amountIn, tokenOut, tokenIn]
-    // returns:                    [nextPos, amountIn, tokenOut, tokenIn]
+    swap1                       // [pos, amount]
+    0x20                        // [pos, amount, 0x20]
+    dup3                        // [pos, amount, 0x20, pos]
+    add                         // [pos, amount, nextPos]
+    swap2                       // [nextPos, amount, pos]
+    dup3                        // [nextPos, amount, pos, nextPos]
+    calldataload                // [nextPos, amount, pos, tokenOut]
+    dup1                        // [nextPos, amount, pos, tokenOut, tokenOut]
+    swap3                       // [nextPos, tokenOut, pos, tokenOut, amount]
+    dup4                        // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut]
+    0x1                         // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, 0x1]
+    dup3                        // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, 0x1, amount]
+    sub                         // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, sub(amount, 0x1)]
+    dup6                        // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), tokenOut]
+    [HIGH96]                    // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), tokenOut, HIGH96]
+    and                         // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, sub(amount, 0x1), and(HIGH96, tokenOut)]
+    or                          // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, or(and(HIGH96, tokenOut), sub(amount, 0x1))]
+    [MASK112]                   // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, or(and(HIGH96, tokenOut), sub(amount, 0x1)), MASK112]
+    gt                          // [nextPos, tokenOut, pos, tokenOut, amount, tokenOut, gt(MASK112, or(and(HIGH96, tokenOut), sub(amount, 0x1)))]
+    FIRST_HOP_CHECKS()          // [nextPos, tokenOut, pos, tokenOut, amountIn]
+    swap2                       // [nextPos, tokenOut, amountIn, tokenOut, pos]
+    calldataload                // [nextPos, tokenOut, amountIn, tokenOut, tokenIn]
+    // returns:                    [nextPos, tokenOut, amountIn, tokenOut, tokenIn]
 }
 
 #define macro _HOP_01() = takes(3) returns(1) {
@@ -374,17 +363,17 @@
     // returns:                    [amountOut]
 }
 
-#define macro _HOP_NEXT() = takes(3) returns(4) {
+#define macro _HOP_NEXT() = takes(3) returns(5) {
     // takes:                      [pos, tokenIn, amountIn]
-    swap1                       // [pos, amountIn, tokenIn]
-    swap2                       // [tokenIn, amountIn, pos]
-    0x20                        // [tokenIn, amountIn, pos, 0x20]
-    add                         // [tokenIn, amountIn, nextPos]
-    swap2                       // [nextPos, amountIn, tokenIn]
-    dup3                        // [nextPos, amountIn, tokenIn, nextPos]
-    LOAD_ADDRESS()              // [nextPos, amountIn, tokenIn, tokenOut]
-    swap1                       // [nextPos, amountIn, tokenOut, tokenIn]
-    // returns:                    [nextPos, amountIn, tokenOut, tokenIn]
+    swap2                       // [amountIn, tokenIn, pos]
+    0x20                        // [amountIn, tokenIn, pos, 0x20]
+    add                         // [amountIn, tokenIn, nextPos]
+    swap2                       // [nextPos, tokenIn, amountIn]
+    dup3                        // [nextPos, tokenIn, amountIn, nextPos]
+    LOAD_ADDRESS()              // [nextPos, tokenIn, amountIn, tokenOut]
+    dup1                        // [nextPos, tokenIn, amountIn, tokenOut, tokenOut]
+    swap3                       // [nextPos, tokenOut, amountIn, tokenOut, tokenIn]
+    // returns:                    [nextPos, tokenOut, amountIn, tokenOut, tokenIn]
 }
 
 #define macro _POOL_ID() = takes(2) returns(1) {
