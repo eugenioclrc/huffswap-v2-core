@@ -26,7 +26,7 @@
 // Liquidity.balls keeps its per-call frame from 0x80 up (poolId, reserves, supply, amounts) across its calls to
 // _PULL, _CREDIT and _DEBIT, so these helpers must never write at 0x80 or above.
 
-// Externs: hand-written macros (stack and effects as explained in template.huff) and their source files.
+// Externs: hand-written macros and fns of other files (stack and effects as explained in template.huff).
 extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)                     // src/libraries/Errors.huff
 extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)           // template.huff
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)                  // src/libraries/ReentrancyGuard.huff

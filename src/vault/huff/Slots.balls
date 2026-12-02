@@ -23,8 +23,8 @@
 // caller passes caller(), 0 (the MINIMUM_LIQUIDITY lock in Liquidity.balls) or an address its decoder already
 // checked.
 //
-// Stack (convention in template.huff): the first argument is on top, so a hand-written caller such as AUTHORIZE
-// calls BALANCE_SLOT with [id, owner] (owner on top) and gets [slot] back.
+// Stack (convention in template.huff): the first argument is on top, so BALANCE_SLOT takes [id, owner] (owner on
+// top) and leaves [slot]. Hand-written callers (AUTHORIZE) push the arguments in that order.
 // No revert, no storage access; scratch as listed on each fn.
 
 const BALANCE_TAG
