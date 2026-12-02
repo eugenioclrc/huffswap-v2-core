@@ -120,17 +120,6 @@
     ok:
 }
 
-/// Receiver guard: address(0) or the vault itself reverts InvalidReceiver().
-#define macro CHECK_RECEIVER() = takes(1) returns(0) {
-    // [receiver]
-    dup1 iszero bad jumpi
-    address eq iszero ok jumpi
-    bad:
-    0x1e4ec46b 0x00 mstore
-    0x04 0x1c revert
-    ok:
-}
-
 /// Spends the allowance of caller over sender's id unless caller is the sender, an operator, or holds the
 /// max allowance (not decremented). InsufficientPermission() when the allowance is below amount.
 #define macro AUTHORIZE() = takes(3) returns(0) {
@@ -381,7 +370,7 @@
     or                          // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller(), amount, id, receiver, amount, id, caller(), receiver, or(shr(0xa0, receiver), gt(0x64, calldatasize()))]
     REVERT_EMPTY_IF()           // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller(), amount, id, receiver, amount, id, caller(), receiver]
     CHECK_UNLOCKED()            // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller(), amount, id, receiver, amount, id, caller(), receiver]
-    CHECK_RECEIVER()            // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller(), amount, id, receiver, amount, id, caller()]
+    _CHECK_RECEIVER()           // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller(), amount, id, receiver, amount, id, caller()]
     _DEBIT()                    // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller(), amount, id, receiver]
     _CREDIT()                   // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, caller()]
     _EMIT_TRANSFER()            // [0x20, 0x0, 0x1, 0x0]
@@ -425,7 +414,7 @@
     or                          // [..., 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver, amount, id, sender, amount, id, sender, receiver, or(shr(0xa0, or(receiver, sender)), gt(0x84, calldatasize()))]
     REVERT_EMPTY_IF()           // [..., 0x0, 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver, amount, id, sender, amount, id, sender, receiver]
     CHECK_UNLOCKED()            // [..., 0x0, 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver, amount, id, sender, amount, id, sender, receiver]
-    CHECK_RECEIVER()            // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver, amount, id, sender, amount, id, sender]
+    _CHECK_RECEIVER()           // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver, amount, id, sender, amount, id, sender]
     AUTHORIZE()                 // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver, amount, id, sender]
     _DEBIT()                    // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, sender, amount, id, receiver]
     _CREDIT()                   // [0x20, 0x0, 0x1, 0x0, amount, id, receiver, sender]
@@ -463,6 +452,19 @@
     ERC20_TRANSFER()            // []
     UNLOCK()                    // []
     stop                        // []
+    // returns:                    []
+}
+
+#define macro _CHECK_RECEIVER() = takes(1) returns(0) {
+    // takes:                      [receiver]
+    address                     // [receiver, address()]
+    dup2                        // [receiver, address(), receiver]
+    iszero                      // [receiver, address(), iszero(receiver)]
+    swap2                       // [iszero(receiver), address(), receiver]
+    eq                          // [iszero(receiver), eq(receiver, address())]
+    or                          // [or(eq(receiver, address()), iszero(receiver))]
+    iszero                      // [iszero(or(eq(receiver, address()), iszero(receiver)))]
+    REQUIRE(0x1e4ec46b)         // []
     // returns:                    []
 }
 

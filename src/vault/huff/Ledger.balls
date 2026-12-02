@@ -8,7 +8,6 @@ extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
 extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)
 extern ALLOWANCE_SLOT() stack(3, 1) writes(MEMORY)
 extern OPERATOR_SLOT() stack(2, 1) writes(MEMORY)
-extern CHECK_RECEIVER() stack(1, 0) writes(CONTROL_FLOW, MEMORY)
 extern AUTHORIZE() stack(3, 0) writes(CONTROL_FLOW, MEMORY, STORAGE)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 
@@ -66,6 +65,11 @@ fn _DEBIT(owner, id, amount) {
     sstore(slot, sub(bal, amount))
 }
 
+/// Receiver guard: address(0) or the vault itself reverts InvalidReceiver() = 0x1e4ec46b.
+fn _CHECK_RECEIVER(receiver) -> () {
+    REQUIRE<0x1e4ec46b>(iszero(or(iszero(receiver), eq(receiver, address()))))
+}
+
 /// EIP-6909 Transfer(caller, sender, receiver, id, amount)
 fn _EMIT_TRANSFER(sender, receiver, id, amount) {
     mstore(0x00, caller())
@@ -107,7 +111,7 @@ fn TRANSFER() -> () {
     id = calldataload(0x24)
     amount = calldataload(0x44)
     CHECK_UNLOCKED()
-    CHECK_RECEIVER(receiver)
+    _CHECK_RECEIVER(receiver)
     _DEBIT(caller(), id, amount)
     _CREDIT(receiver, id, amount)
     _EMIT_TRANSFER(caller(), receiver, id, amount)
@@ -123,7 +127,7 @@ fn TRANSFER_FROM() -> () {
     id = calldataload(0x44)
     amount = calldataload(0x64)
     CHECK_UNLOCKED()
-    CHECK_RECEIVER(receiver)
+    _CHECK_RECEIVER(receiver)
     AUTHORIZE(sender, id, amount)
     _DEBIT(sender, id, amount)
     _CREDIT(receiver, id, amount)
