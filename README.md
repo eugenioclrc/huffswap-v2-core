@@ -261,13 +261,14 @@ Tests: `test/vault/` (unit), `test/invariant/VaultDifferential.t.sol` (vault poo
 
 ### Huff port
 
-The vault is also ported to Huff. `src/Vault.huff` is the entry point (the dispatcher) and `src/vault/huff/` holds the rest: the logic is written in BALLS (`*.balls`), and `./build.sh` compiles each source to the `.huff` next to it and assembles them, with the hand-written macros of `template.huff` (branches, checks, the hop loop), into `main.huff`. Don't edit the generated files.
+The vault is also ported to Huff, as an experiment: the Solidity vault stays the main product. `src/Vault.huff` is the entry point (the dispatcher) and `src/vault/huff/` holds the rest: the logic is written in BALLS (`*.balls`), and `./build.sh` compiles each source to the `.huff` next to it and assembles them, with the hand-written macros of `template.huff` (branches, checks, the hop loop), into `main.huff`. Don't edit the generated files.
 
 `src/vault/*.sol` stays the reference. The port has the same ABI, events (topics and data), errors, return data and revert data, and the tests hold it to that:
 
 - Every vault suite (ledger, liquidity, swaps, the differential against `UniswapV2Pair`, the gas test) runs on both implementations through a `_deployVault()` seam; its `*Huff` subclass deploys `src/Vault.huff`.
 - `test/vault/Huff*.t.sol` sends the same call to both vaults and compares success, return or revert data and the vault's logs, including malformed calldata, dirty addresses, panics and reentrancy.
-- `test/invariant/VaultEquivalence.t.sol` applies the same random actions to both and compares results, logs and every view after each step.
+- `test/invariant/VaultEquivalence.t.sol` applies the same random actions to both and compares results, logs and every view after each step: 32 runs of 100 calls per invariant in `forge test`, and a longer campaign of 400k calls (2,000 runs of 200) has also passed.
+- A halmos proof of the equivalence is prepared (`test/halmos/equiv` on branch `feat/vault-huff-fv`) but has not been run on the final bytecode yet.
 
 **Storage layout.** A pool lives at slot `poolId`, its price accumulators at `poolId + 1` and `poolId + 2`, and its LP supply at `poolId + 3`. Balances, allowances and operators are keccak slots with a tag in the first word (see the header of `template.huff`). Using `poolId` as the slot saves a keccak per hop, but `pools`, `oracles` and `totalSupply` read those raw slots: for an id that is not a pool they can return a word of another kind (someone's balance, for example) where the Solidity vault returns 0. For any real token pair, created or not, `pools(poolId(a, b))`, `oracles(poolId(a, b))` and `totalSupply(poolId(a, b))` are exact, so `totalSupply(poolId(token0, token1)) == 0` is a valid "no pool yet" test; don't pass ids from anywhere else. No function that writes takes a raw id.
 
@@ -277,57 +278,67 @@ The vault is also ported to Huff. `src/Vault.huff` is the entry point (the dispa
 git checkout -- pair.bytecode src/ERC1363/ApproveAndCall.huff src/ERC1363/main.huff src/Factory.sol
 ```
 
-**Gas.** `forge test --mt test_gasEveryFunction -vv` prints one row per function for each implementation (`VaultGasTest` is the Solidity vault, `VaultGasTestHuff` the Huff one). The same bot makes every call on the same pools, and each row replays the same state from a snapshot, so every row starts cold: the vault, the tokens and every slot are touched for the first time in the transaction. Swaps and liquidity changes run 12 seconds after the pool's last update, so they pay the TWAP write, unless the row says "same block". Figures are the `CALL` into the vault, without the 21,000 base cost or calldata. Swaps go from token A to token B (`zeroForOne`); the other direction costs 10 gas more per hop in the Huff vault (one jump).
+**Gas.** `forge test --mt test_gasEveryFunction -vv` prints one row per function for each implementation (`VaultGasTest` is the Solidity vault, `VaultGasTestHuff` the Huff one). The same bot makes every call on the same pools, and each row replays the same state from a snapshot, so every row starts cold: the vault, the tokens and every slot are touched for the first time in the transaction. Swaps and liquidity changes run 12 seconds after the pool's last update, so they pay the TWAP write, unless the row says "same block". Figures are the `CALL` into the vault, without the 21,000 base cost or calldata. Swaps go from token A to token B (`zeroForOne`) unless the row says otherwise; the other direction costs 10 gas more per hop in the Huff vault (one jump).
 
-| Function | Solidity | Huff | Saved | % |
-|---|---:|---:|---:|---:|
-| `swapInternal`, 1 hop | 42,189 | 33,153 | 9,036 | 21.4% |
-| `swapInternal`, 2 hops | 67,788 | 52,913 | 14,875 | 21.9% |
-| `swapInternal`, 1 hop, same block (no TWAP write) | 31,817 | 23,045 | 8,772 | 27.6% |
-| `swapInternal`, 2 hops, same block | 47,044 | 32,697 | 14,347 | 30.5% |
-| `swapExactIn`, 1 hop | 69,454 | 60,718 | 8,736 | 12.6% |
-| `swapExactIn`, 2 hops | 95,053 | 80,478 | 14,575 | 15.3% |
-| `swapToInternal`, 1 hop | 58,177 | 49,378 | 8,799 | 15.1% |
-| `swapToInternal`, 2 hops | 83,776 | 69,138 | 14,638 | 17.5% |
-| `swapFromInternal`, 1 hop | 53,444 | 44,674 | 8,770 | 16.4% |
-| `swapFromInternal`, 2 hops | 79,043 | 64,434 | 14,609 | 18.5% |
-| `addLiquidity` | 86,562 | 78,087 | 8,475 | 9.8% |
-| `addLiquidityInternal` | 54,286 | 45,823 | 8,463 | 15.6% |
-| `removeLiquidity` | 74,888 | 68,291 | 6,597 | 8.8% |
-| `removeLiquidityInternal` | 52,923 | 45,594 | 7,329 | 13.8% |
-| `deposit` | 33,777 | 31,822 | 1,955 | 5.8% |
-| `withdraw` | 28,562 | 27,055 | 1,507 | 5.3% |
-| `transfer` | 17,918 | 15,706 | 2,212 | 12.3% |
-| `transferFrom` (spends an allowance) | 26,324 | 23,097 | 3,227 | 12.3% |
-| `approve` (new allowance) | 28,890 | 27,368 | 1,522 | 5.3% |
-| `setOperator` (new operator) | 28,399 | 26,981 | 1,418 | 5.0% |
-| Runtime bytecode (bytes) | 15,647 | 12,872 | 2,775 | 17.7% |
+The Solidity vault is measured in two builds, both solc 0.8.25 with the optimizer at 1,000,000 runs: the default one and via-IR. Δ is taken against via-IR, the cheaper Solidity build on every function that writes except `withdraw`. The via-IR, Huff and Δ columns come from one run, `FOUNDRY_PROFILE=ir forge test --mp 'test/vault/{Vault.gas,HuffSwap}.t.sol' --mt test_gasEveryFunction -vv` (`--mp` keeps the via-IR compile to the gas tests), and the first column from the default run. Each run also compiles the bot and the mock tokens with its own settings, which moves both vaults' figures by the same amount: a Δ taken within one run doesn't depend on it, but figures from different runs don't compare (in the default run the Huff vault measures 5 gas less on the rows that don't call a token, and 195 to 819 gas more on those that do).
+
+In short:
+
+- **Most of the saving comes from the vault design.** Through the bot (last table), a one-hop internal swap costs 55,948 gas on the Huff pair and 68,773 on UniswapV2. The Solidity vault already saves 19,129 of that against the Huff pair (34.2%) and 31,954 against UniswapV2 (46.5%); the Huff port saves 2,968 more.
+- **On top of that, the Huff port saves about 8% on `swapInternal`** against the via-IR build (10.5% to 11.3% when the pool was already updated in the same block), 1.5% to 6.8% on the other functions that write, and 1.8% to 12.5% on the views. On `withdraw` and five views (`isOperator`, `totalSupply`, `pools`, `oracles`, `MINIMUM_LIQUIDITY`) the default build is the cheaper Solidity one; against it (Δ from the default run) the port saves 659 gas (2.5%) on `withdraw` and 97 to 417 gas (3.3% to 7.7%) on those views.
+- **The Huff runtime is larger** than both optimized Solidity builds: 12,872 bytes, against 11,741 (default) and 9,867 (via-IR).
+
+| Function | Solidity (optimizer 1M) | Solidity (via-IR + 1M) | Huff | Δ vs via-IR | % |
+|---|---:|---:|---:|---:|---:|
+| `swapInternal`, 1 hop | 37,225 | 36,126 | 33,158 | 2,968 | 8.2% |
+| `swapInternal`, 2 hops | 59,343 | 57,623 | 52,918 | 4,705 | 8.2% |
+| `swapInternal`, 1 hop, B to A | 37,235 | 36,164 | 33,168 | 2,996 | 8.3% |
+| `swapInternal`, 2 hops, C to A | 59,363 | 57,699 | 52,938 | 4,761 | 8.3% |
+| `swapInternal`, 1 hop, same block (no TWAP write) | 26,872 | 25,746 | 23,050 | 2,696 | 10.5% |
+| `swapInternal`, 2 hops, same block | 38,637 | 36,863 | 32,702 | 4,161 | 11.3% |
+| `swapExactIn`, 1 hop | 61,936 | 60,342 | 57,561 | 2,781 | 4.6% |
+| `swapExactIn`, 2 hops | 84,054 | 81,839 | 77,321 | 4,518 | 5.5% |
+| `swapToInternal`, 1 hop | 51,485 | 49,816 | 47,284 | 2,532 | 5.1% |
+| `swapToInternal`, 2 hops | 73,603 | 71,313 | 67,044 | 4,269 | 6.0% |
+| `swapFromInternal`, 1 hop | 47,587 | 46,492 | 43,616 | 2,876 | 6.2% |
+| `swapFromInternal`, 2 hops | 69,705 | 67,989 | 63,376 | 4,613 | 6.8% |
+| `addLiquidity` | 78,244 | 76,581 | 73,894 | 2,687 | 3.5% |
+| `addLiquidityInternal` | 49,407 | 48,699 | 45,828 | 2,871 | 5.9% |
+| `removeLiquidity` | 69,092 | 68,135 | 66,170 | 1,965 | 2.9% |
+| `removeLiquidityInternal` | 48,467 | 47,722 | 45,599 | 2,123 | 4.4% |
+| `deposit` | 30,921 | 30,228 | 29,728 | 500 | 1.7% |
+| `withdraw` | 26,851 | 26,774 | 25,997 | 777 | 2.9% |
+| `transfer` | 16,740 | 16,390 | 15,711 | 679 | 4.1% |
+| `transferFrom` (spends an allowance) | 24,719 | 24,713 | 23,102 | 1,611 | 6.5% |
+| `approve` (new allowance) | 28,039 | 27,792 | 27,373 | 419 | 1.5% |
+| `setOperator` (new operator) | 27,636 | 27,454 | 26,986 | 468 | 1.7% |
+| Runtime bytecode (bytes) | 11,741 | 9,867 | 12,872 | -3,005 | -30.5% |
 
 <details>
 <summary>View functions</summary>
 
-| Function | Solidity | Huff | Saved | % |
-|---|---:|---:|---:|---:|
-| `balanceOf` | 5,677 | 4,964 | 713 | 12.6% |
-| `allowance` | 6,063 | 4,991 | 1,072 | 17.7% |
-| `isOperator` | 5,872 | 4,970 | 902 | 15.4% |
-| `totalSupply` | 5,418 | 4,885 | 533 | 9.8% |
-| `pools` | 6,143 | 4,927 | 1,216 | 19.8% |
-| `oracles` | 7,687 | 7,003 | 684 | 8.9% |
-| `poolId` | 3,653 | 2,864 | 789 | 21.6% |
-| `supportsInterface` | 3,309 | 2,812 | 497 | 15.0% |
-| `MINIMUM_LIQUIDITY` | 2,967 | 2,751 | 216 | 7.3% |
+| Function | Solidity (optimizer 1M) | Solidity (via-IR + 1M) | Huff | Δ vs via-IR | % |
+|---|---:|---:|---:|---:|---:|
+| `balanceOf` | 5,247 | 5,059 | 4,969 | 90 | 1.8% |
+| `allowance` | 5,440 | 5,422 | 4,996 | 426 | 7.9% |
+| `isOperator` | 5,387 | 5,502 | 4,975 | 527 | 9.6% |
+| `totalSupply` | 5,111 | 5,339 | 4,890 | 449 | 8.4% |
+| `pools` | 5,237 | 5,336 | 4,932 | 404 | 7.6% |
+| `oracles` | 7,239 | 7,378 | 7,008 | 370 | 5.0% |
+| `poolId` | 3,190 | 3,047 | 2,869 | 178 | 5.8% |
+| `supportsInterface` | 3,049 | 2,878 | 2,817 | 61 | 2.1% |
+| `MINIMUM_LIQUIDITY` | 2,848 | 3,149 | 2,756 | 393 | 12.5% |
 
 </details>
 
-Against the pairs, through the bot's Solidity helpers (as in the table above, so these figures include the bot's call overhead):
+Against the pairs, through the bot's Solidity helpers (the `bot:` rows of the via-IR run, the same figures as the via-IR table of the vault section, so these include the bot's call overhead):
 
-| Scenario | Huff pair | UniswapV2 | Vault (Solidity) | Vault (Huff) | Huff vault vs Huff pair | Huff vault vs UniswapV2 |
+| Scenario | Huff pair | UniswapV2 | Vault (Solidity, via-IR) | Vault (Huff) | Huff vault vs Huff pair | Huff vault vs UniswapV2 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 hop, internal balances (`swapInternal`) | 60,095 | 72,920 | 44,423 | **35,387** | 24,708 (41.1%) | 37,533 (51.5%) |
-| 2 hops, internal balances | 103,283 | 128,933 | 70,576 | **55,701** | 47,582 (46.1%) | 73,232 (56.8%) |
-| 1 hop, pull and push (`swapExactIn`) | 60,095 | 72,920 | 71,837 | **63,101** | -3,006 (-5.0%) | 9,819 (13.5%) |
-| 2 hops, pull and push | 103,283 | 128,933 | 97,990 | **83,415** | 19,868 (19.2%) | 45,518 (35.3%) |
+| 1 hop, internal balances (`swapInternal`) | 55,948 | 68,773 | 36,819 | **33,851** | 22,097 (39.5%) | 34,922 (50.8%) |
+| 2 hops, internal balances | 96,199 | 121,849 | 58,445 | **53,740** | 42,459 (44.1%) | 68,109 (55.9%) |
+| 1 hop, pull and push (`swapExactIn`) | 55,948 | 68,773 | 61,091 | **58,310** | -2,362 (-4.2%) | 10,463 (15.2%) |
+| 2 hops, pull and push | 96,199 | 121,849 | 82,717 | **78,199** | 18,000 (18.7%) | 43,650 (35.8%) |
 
 ## Project layout
 
