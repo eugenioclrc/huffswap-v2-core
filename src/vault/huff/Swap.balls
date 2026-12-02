@@ -25,17 +25,23 @@ const SWAP_EVENT
 // preimage of a balance slot (owner | BALANCE_TAG . id) and the hop would overwrite that balance.
 // path[0] is checked before the debit or pull, path[i + 1] before hop i runs: the reference's order.
 
-/// The decoder's checks for (address[] path, ...) with headSize bytes of arguments, empty revert on any miss.
-/// Returns the calldata position of the last element (below firstPos when the path is empty).
-fn _DECODE_PATH(headSize, firstPos) -> (lastPos) {
-    REVERT_EMPTY_IF(lt(calldatasize(), headSize))
-    arrayOffset = calldataload(0x04)
-    REVERT_EMPTY_IF(gt(arrayOffset, 0xffffffffffffffff))
-    arrayPos = add(arrayOffset, 0x04)
-    REVERT_EMPTY_IF(iszero(lt(add(arrayPos, 0x1f), calldatasize())))
-    count = calldataload(arrayPos)
-    REVERT_EMPTY_IF(gt(count, 0xffffffffffffffff))
-    REVERT_EMPTY_IF(gt(add(firstPos, shl(0x05, count)), calldatasize()))
+/// Solidity's decoder checks for (address[] path, ...), one empty revert for all of them. bad carries the
+/// caller's own (short head, dirty receiver). Of the decoder's tests, offset and length above 2^64 share one
+/// comparison, and "the length word is inside calldata" is implied by "the elements are" (firstPos <=
+/// firstPos + 32 * count) once both are below 2^64; above that the first test already fails, so wrapped
+/// sums cannot hide a failure. Returns the calldata position of the last element (below firstPos when the
+/// path is empty).
+fn _DECODE_PATH(firstPos, bad) -> (lastPos) {
+    count = calldataload(sub(firstPos, 0x20))
+    REVERT_EMPTY_IF(
+        or(
+            bad,
+            or(
+                gt(or(sub(firstPos, 0x24), count), 0xffffffffffffffff),
+                gt(add(firstPos, shl(0x05, count)), calldatasize())
+            )
+        )
+    )
     // count 0 wraps to a position below firstPos: the length check sees it as no hop
     lastPos = add(firstPos, shl(0x05, sub(count, 0x01)))
 }
@@ -147,7 +153,7 @@ fn _FINISH(amountOut) -> () {
 
 fn SWAP_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
-    lastPos = _DECODE_PATH(0x84, firstPos)
+    lastPos = _DECODE_PATH(firstPos, lt(calldatasize(), 0x84))
     // no external call: the lock is only checked (see CHECK_UNLOCKED)
     CHECK_UNLOCKED()
     _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
@@ -163,7 +169,7 @@ fn SWAP_INTERNAL() -> () {
 
 fn SWAP_TO_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
-    lastPos = _DECODE_PATH(0x84, firstPos)
+    lastPos = _DECODE_PATH(firstPos, lt(calldatasize(), 0x84))
     LOCK()
     _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
@@ -175,8 +181,9 @@ fn SWAP_TO_INTERNAL() -> () {
 
 fn SWAP_EXACT_IN() -> () {
     firstPos = add(calldataload(0x04), 0x24)
-    lastPos = _DECODE_PATH(0xa4, firstPos)
-    receiver = CALLDATA_ADDRESS<0x64>()
+    receiver = calldataload(0x64)
+    // a receiver with dirty upper bits fails the decoder too
+    lastPos = _DECODE_PATH(firstPos, or(lt(calldatasize(), 0xa4), shr(0xa0, receiver)))
     LOCK()
     _CHECK_TIMING(calldataload(0x84), firstPos, lastPos)
     _CHECK_TO(receiver)
@@ -189,8 +196,9 @@ fn SWAP_EXACT_IN() -> () {
 
 fn SWAP_FROM_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
-    lastPos = _DECODE_PATH(0xa4, firstPos)
-    receiver = CALLDATA_ADDRESS<0x64>()
+    receiver = calldataload(0x64)
+    // a receiver with dirty upper bits fails the decoder too
+    lastPos = _DECODE_PATH(firstPos, or(lt(calldatasize(), 0xa4), shr(0xa0, receiver)))
     LOCK()
     _CHECK_TIMING(calldataload(0x84), firstPos, lastPos)
     _CHECK_TO(receiver)
