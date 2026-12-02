@@ -1,4 +1,3 @@
-extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)
 extern ALLOWANCE_SLOT() stack(3, 1) writes(MEMORY)
@@ -10,24 +9,27 @@ const IID_ERC6909
 const IID_ERC165
 
 fn BALANCE_OF() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
-    owner = CALLDATA_ADDRESS<0x04>()
+    owner = calldataload(0x04)
+    // the decoder's checks as one empty revert: short calldata, dirty address
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x44), shr(0xa0, owner)))
     mstore(0x00, sload(BALANCE_SLOT(owner, calldataload(0x24))))
     return(0x00, 0x20)
 }
 
 fn ALLOWANCE() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x64))
-    owner = CALLDATA_ADDRESS<0x04>()
-    spender = CALLDATA_ADDRESS<0x24>()
+    owner = calldataload(0x04)
+    spender = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x64), shr(0xa0, or(owner, spender))))
     mstore(0x00, sload(ALLOWANCE_SLOT(owner, spender, calldataload(0x44))))
     return(0x00, 0x20)
 }
 
 fn IS_OPERATOR() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
-    owner = CALLDATA_ADDRESS<0x04>()
-    spender = CALLDATA_ADDRESS<0x24>()
+    owner = calldataload(0x04)
+    spender = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x44), shr(0xa0, or(owner, spender))))
     mstore(0x00, sload(OPERATOR_SLOT(owner, spender)))
     return(0x00, 0x20)
 }
@@ -56,9 +58,10 @@ fn ORACLES() -> () {
 }
 
 fn POOL_ID() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
-    token0 = CALLDATA_ADDRESS<0x04>()
-    token1 = CALLDATA_ADDRESS<0x24>()
+    token0 = calldataload(0x04)
+    token1 = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x44), shr(0xa0, or(token0, token1))))
     mstore(0x00, token0)
     mstore(0x20, token1)
     mstore(0x00, sha3(0x00, 0x40))
@@ -66,10 +69,9 @@ fn POOL_ID() -> () {
 }
 
 fn SUPPORTS_INTERFACE() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x24))
     interfaceId = calldataload(0x04)
-    // a bytes4 argument with dirty low bytes reverts, like Solidity's decoder
-    REVERT_EMPTY_IF(shl(0x20, interfaceId))
+    // the decoder's checks as one empty revert: short calldata, a bytes4 with dirty low bytes
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x24), shl(0x20, interfaceId)))
     mstore(0x00, or(eq(interfaceId, IID_ERC6909), eq(interfaceId, IID_ERC165)))
     return(0x00, 0x20)
 }

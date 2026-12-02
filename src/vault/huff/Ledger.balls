@@ -3,7 +3,6 @@ extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
 extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
-extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern MIN() stack(2, 1) reads(CONTROL_FLOW)
 extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
 extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)
@@ -75,8 +74,9 @@ fn _EMIT_TRANSFER(sender, receiver, id, amount) {
 }
 
 fn DEPOSIT() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
-    token = CALLDATA_ADDRESS<0x04>()
+    token = calldataload(0x04)
+    // the decoder's checks as one empty revert: short calldata, dirty address
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x44), shr(0xa0, token)))
     amount = calldataload(0x24)
     LOCK()
     received = _PULL(token, amount)
@@ -88,8 +88,9 @@ fn DEPOSIT() -> () {
 }
 
 fn WITHDRAW() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
-    token = CALLDATA_ADDRESS<0x04>()
+    token = calldataload(0x04)
+    // the decoder's checks as one empty revert: short calldata, dirty address
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x44), shr(0xa0, token)))
     amount = calldataload(0x24)
     LOCK()
     _DEBIT(caller(), token, amount)
@@ -100,8 +101,9 @@ fn WITHDRAW() -> () {
 }
 
 fn TRANSFER() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x64))
-    receiver = CALLDATA_ADDRESS<0x04>()
+    receiver = calldataload(0x04)
+    // the decoder's checks as one empty revert: short calldata, dirty address
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x64), shr(0xa0, receiver)))
     id = calldataload(0x24)
     amount = calldataload(0x44)
     CHECK_UNLOCKED()
@@ -114,9 +116,10 @@ fn TRANSFER() -> () {
 }
 
 fn TRANSFER_FROM() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x84))
-    sender = CALLDATA_ADDRESS<0x04>()
-    receiver = CALLDATA_ADDRESS<0x24>()
+    sender = calldataload(0x04)
+    receiver = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x84), shr(0xa0, or(sender, receiver))))
     id = calldataload(0x44)
     amount = calldataload(0x64)
     CHECK_UNLOCKED()
@@ -130,8 +133,9 @@ fn TRANSFER_FROM() -> () {
 }
 
 fn APPROVE() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x64))
-    spender = CALLDATA_ADDRESS<0x04>()
+    spender = calldataload(0x04)
+    // the decoder's checks as one empty revert: short calldata, dirty address
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x64), shr(0xa0, spender)))
     id = calldataload(0x24)
     amount = calldataload(0x44)
     CHECK_UNLOCKED()
@@ -143,10 +147,10 @@ fn APPROVE() -> () {
 }
 
 fn SET_OPERATOR() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0x44))
-    spender = CALLDATA_ADDRESS<0x04>()
+    spender = calldataload(0x04)
     approved = calldataload(0x24)
-    REVERT_EMPTY_IF(gt(approved, 0x01))
+    // the decoder's checks as one empty revert: short calldata, dirty address, a bool above 1
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0x44), or(shr(0xa0, spender), gt(approved, 0x01))))
     CHECK_UNLOCKED()
     sstore(OPERATOR_SLOT(caller(), spender), approved)
     mstore(0x00, approved)

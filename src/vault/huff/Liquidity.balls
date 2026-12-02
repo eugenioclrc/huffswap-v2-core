@@ -3,7 +3,6 @@ extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)
 extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
 extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
 extern CHECK_UNLOCKED() stack(0, 0) reads(STORAGE) writes(CONTROL_FLOW)
-extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
 extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
 extern TERNARY() stack(3, 1)
 extern SQRT() stack(1, 1)
@@ -235,10 +234,10 @@ fn _RETURN_AMOUNTS() -> () {
 }
 
 fn ADD_LIQUIDITY() -> () {
-    // the decoder's checks, in the decoder's order: length, then clean addresses
-    REVERT_EMPTY_IF(lt(calldatasize(), 0xe4))
-    token0 = CALLDATA_ADDRESS<0x04>()
-    token1 = CALLDATA_ADDRESS<0x24>()
+    token0 = calldataload(0x04)
+    token1 = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0xe4), shr(0xa0, or(token0, token1))))
     LOCK()
     // Expired() = 0x203d82d8
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xc4))))
@@ -250,9 +249,10 @@ fn ADD_LIQUIDITY() -> () {
 }
 
 fn ADD_LIQUIDITY_INTERNAL() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0xe4))
-    token0 = CALLDATA_ADDRESS<0x04>()
-    token1 = CALLDATA_ADDRESS<0x24>()
+    token0 = calldataload(0x04)
+    token1 = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0xe4), shr(0xa0, or(token0, token1))))
     // no external call: the lock is only checked (see CHECK_UNLOCKED)
     CHECK_UNLOCKED()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xc4))))
@@ -264,9 +264,10 @@ fn ADD_LIQUIDITY_INTERNAL() -> () {
 }
 
 fn REMOVE_LIQUIDITY() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0xc4))
-    token0 = CALLDATA_ADDRESS<0x04>()
-    token1 = CALLDATA_ADDRESS<0x24>()
+    token0 = calldataload(0x04)
+    token1 = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0xc4), shr(0xa0, or(token0, token1))))
     LOCK()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xa4))))
     _REMOVE(token0, token1, calldataload(0x44), calldataload(0x64), calldataload(0x84))
@@ -277,9 +278,10 @@ fn REMOVE_LIQUIDITY() -> () {
 }
 
 fn REMOVE_LIQUIDITY_INTERNAL() -> () {
-    REVERT_EMPTY_IF(lt(calldatasize(), 0xc4))
-    token0 = CALLDATA_ADDRESS<0x04>()
-    token1 = CALLDATA_ADDRESS<0x24>()
+    token0 = calldataload(0x04)
+    token1 = calldataload(0x24)
+    // the decoder's checks as one empty revert: short calldata, dirty addresses
+    REVERT_EMPTY_IF(or(lt(calldatasize(), 0xc4), shr(0xa0, or(token0, token1))))
     // no external call: the lock is only checked (see CHECK_UNLOCKED)
     CHECK_UNLOCKED()
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), calldataload(0xa4))))
