@@ -118,7 +118,7 @@ fn _DECODE_PATH(firstPos, bad) -> (lastPos) {
 /// Expired() = 0x203d82d8 when block.timestamp > deadline. InvalidPath() = 0x20db8267 when the path has fewer
 /// than two elements, i.e. lastPos <= firstPos (one element gives lastPos == firstPos, none gives
 /// lastPos < firstPos, see _DECODE_PATH).
-fn _CHECK_TIMING(deadline, firstPos, lastPos) -> () {
+fn _CHECK_DEADLINE_AND_PATH(deadline, firstPos, lastPos) -> () {
     // Expired() = 0x203d82d8
     REQUIRE<0x203d82d8>(iszero(gt(timestamp(), deadline)))
     // InvalidPath() = 0x20db8267: fewer than two elements
@@ -283,7 +283,7 @@ fn SWAP_INTERNAL() -> () {
     lastPos = _DECODE_PATH(firstPos, or(callvalue(), lt(calldatasize(), 0x84)))
     // no external call: the lock is only checked (see CHECK_UNLOCKED), never set, so there is nothing to clear
     CHECK_UNLOCKED()
-    _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
+    _CHECK_DEADLINE_AND_PATH(calldataload(0x64), firstPos, lastPos)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)
     amountOut = HOPS(firstPos, amountIn, lastPos)
@@ -301,7 +301,7 @@ fn SWAP_TO_INTERNAL() -> () {
     firstPos = add(calldataload(0x04), 0x24)
     lastPos = _DECODE_PATH(firstPos, lt(calldatasize(), 0x84))
     LOCK()
-    _CHECK_TIMING(calldataload(0x64), firstPos, lastPos)
+    _CHECK_DEADLINE_AND_PATH(calldataload(0x64), firstPos, lastPos)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
     amountOut = HOPS(firstPos, received, lastPos)
     REQUIRE<0x42301c23>(iszero(lt(amountOut, calldataload(0x44))))
@@ -319,7 +319,7 @@ fn SWAP_EXACT_IN() -> () {
     // a receiver with dirty upper bits fails the decoder too
     lastPos = _DECODE_PATH(firstPos, or(lt(calldatasize(), 0xa4), shr(0xa0, receiver)))
     LOCK()
-    _CHECK_TIMING(calldataload(0x84), firstPos, lastPos)
+    _CHECK_DEADLINE_AND_PATH(calldataload(0x84), firstPos, lastPos)
     _CHECK_TO(receiver)
     received = _PULL(LOAD_ADDRESS(firstPos), calldataload(0x24))
     amountOut = HOPS(firstPos, received, lastPos)
@@ -338,7 +338,7 @@ fn SWAP_FROM_INTERNAL() -> () {
     // a receiver with dirty upper bits fails the decoder too
     lastPos = _DECODE_PATH(firstPos, or(lt(calldatasize(), 0xa4), shr(0xa0, receiver)))
     LOCK()
-    _CHECK_TIMING(calldataload(0x84), firstPos, lastPos)
+    _CHECK_DEADLINE_AND_PATH(calldataload(0x84), firstPos, lastPos)
     _CHECK_TO(receiver)
     amountIn = calldataload(0x24)
     _DEBIT(caller(), LOAD_ADDRESS(firstPos), amountIn)

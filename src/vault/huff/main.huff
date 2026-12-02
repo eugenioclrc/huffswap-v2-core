@@ -1409,7 +1409,7 @@
     dup6                        // [0x44, firstPos, receiver, lastPos, calldataload(0x24), receiver, lastPos, firstPos]
     0x84                        // [0x44, firstPos, receiver, lastPos, calldataload(0x24), receiver, lastPos, firstPos, 0x84]
     calldataload                // [0x44, firstPos, receiver, lastPos, calldataload(0x24), receiver, lastPos, firstPos, calldataload(0x84)]
-    _CHECK_TIMING()             // [0x44, firstPos, receiver, lastPos, calldataload(0x24), receiver]
+    _CHECK_DEADLINE_AND_PATH()  // [0x44, firstPos, receiver, lastPos, calldataload(0x24), receiver]
     _CHECK_TO()                 // [0x44, firstPos, receiver, lastPos, calldataload(0x24)]
     dup4                        // [0x44, firstPos, receiver, lastPos, calldataload(0x24), firstPos]
     LOAD_ADDRESS()              // [0x44, firstPos, receiver, lastPos, calldataload(0x24), LOAD_ADDRESS<>(firstPos)]
@@ -1458,7 +1458,7 @@
     dup3                        // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn, lastPos, firstPos]
     0x84                        // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn, lastPos, firstPos, 0x84]
     calldataload                // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn, lastPos, firstPos, calldataload(0x84)]
-    _CHECK_TIMING()             // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn]
+    _CHECK_DEADLINE_AND_PATH()  // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn]
     dup2                        // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn, firstPos]
     dup6                        // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn, firstPos, receiver]
     _CHECK_TO()                 // [lastPos, receiver, lastPos, amountIn, firstPos, amountIn, firstPos]
@@ -1504,7 +1504,7 @@
     dup3                        // [lastPos, lastPos, amountIn, firstPos, amountIn, lastPos, firstPos]
     0x64                        // [lastPos, lastPos, amountIn, firstPos, amountIn, lastPos, firstPos, 0x64]
     calldataload                // [lastPos, lastPos, amountIn, firstPos, amountIn, lastPos, firstPos, calldataload(0x64)]
-    _CHECK_TIMING()             // [lastPos, lastPos, amountIn, firstPos, amountIn]
+    _CHECK_DEADLINE_AND_PATH()  // [lastPos, lastPos, amountIn, firstPos, amountIn]
     dup2                        // [lastPos, lastPos, amountIn, firstPos, amountIn, firstPos]
     LOAD_ADDRESS()              // [lastPos, lastPos, amountIn, firstPos, amountIn, LOAD_ADDRESS<>(firstPos)]
     caller                      // [lastPos, lastPos, amountIn, firstPos, amountIn, LOAD_ADDRESS<>(firstPos), caller()]
@@ -1548,7 +1548,7 @@
     dup5                        // [firstPos, lastPos, calldataload(0x24), firstPos, lastPos, firstPos]
     0x64                        // [firstPos, lastPos, calldataload(0x24), firstPos, lastPos, firstPos, 0x64]
     calldataload                // [firstPos, lastPos, calldataload(0x24), firstPos, lastPos, firstPos, calldataload(0x64)]
-    _CHECK_TIMING()             // [firstPos, lastPos, calldataload(0x24), firstPos]
+    _CHECK_DEADLINE_AND_PATH()  // [firstPos, lastPos, calldataload(0x24), firstPos]
     LOAD_ADDRESS()              // [firstPos, lastPos, calldataload(0x24), LOAD_ADDRESS<>(firstPos)]
     _PULL()                     // [firstPos, lastPos, received]
     dup2                        // [firstPos, lastPos, received, lastPos]
@@ -1569,7 +1569,7 @@
     // returns:                    []
 }
 
-#define macro _CHECK_TIMING() = takes(3) returns(0) {
+#define macro _CHECK_DEADLINE_AND_PATH() = takes(3) returns(0) {
     // takes:                      [lastPos, firstPos, deadline]
     timestamp                   // [lastPos, firstPos, deadline, timestamp()]
     gt                          // [lastPos, firstPos, gt(timestamp(), deadline)]
