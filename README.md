@@ -213,7 +213,7 @@ Events, return values, reserves, TWAP accumulators and fee math match UniswapV2P
 
 ## Vault (experimental)
 
-`src/vault/` is a different design, written in Solidity as a reference before any Huff port. It is one singleton contract that holds every token, with the pools inside it and an internal balance ledger for users:
+`src/vault/` is a different design from the pair above, written in Solidity. It is one singleton contract that holds every token, with the pools inside it and an internal balance ledger for users:
 
 - **Ledger:** ERC-6909 (`balanceOf(owner, id)`, `transfer`, `transferFrom`, `approve`, `setOperator`). Token ids are `uint256(uint160(token))`. LP shares live in the same ledger with `id = uint256(poolId)`.
 - **Pools:** V2 math (0.3% fee, `MINIMUM_LIQUIDITY`, uint112 reserves, TWAP accumulators), stored as one packed slot per pool. There is no `skim`/`sync`: tokens sent straight to the vault belong to nobody.
