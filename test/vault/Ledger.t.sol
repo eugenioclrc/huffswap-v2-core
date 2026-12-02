@@ -5,13 +5,12 @@ import {Test} from "forge-std/Test.sol";
 import {MockERC20} from "forge-std/mocks/MockERC20.sol";
 
 import {VaultLedger} from "src/vault/VaultLedger.sol";
+import {HuffSwapVault} from "src/vault/HuffSwapVault.sol";
 import {ExtraInflowToken, FeeOnTransferToken, FlakyBalanceToken, FullFeeToken, ReentrantToken} from "./mocks.sol";
-
-contract LedgerHarness is VaultLedger {}
 
 /// Calls the vault twice inside one external call, so both run in the same transaction.
 contract DoubleCaller {
-    function depositTwice(LedgerHarness vault, address token) external {
+    function depositTwice(HuffSwapVault vault, address token) external {
         MockERC20(token).approve(address(vault), type(uint256).max);
         vault.deposit(token, 1);
         vault.deposit(token, 1);
@@ -19,7 +18,7 @@ contract DoubleCaller {
 }
 
 contract LedgerTest is Test {
-    LedgerHarness vault;
+    HuffSwapVault vault;
     MockERC20 token;
     address user = makeAddr("user");
     address other = makeAddr("other");
@@ -29,8 +28,13 @@ contract LedgerTest is Test {
         address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount
     );
 
+    /// The implementation under test: the Solidity reference here, the Huff port in the *Huff subclass.
+    function _deployVault() internal virtual returns (HuffSwapVault) {
+        return new HuffSwapVault();
+    }
+
     function setUp() public {
-        vault = new LedgerHarness();
+        vault = _deployVault();
         token = new MockERC20();
         token.initialize("T", "T", 18);
         id = uint256(uint160(address(token)));

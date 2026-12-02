@@ -1,0 +1,22 @@
+const BALANCE_TAG
+const ALLOWANCE_TAG
+const OPERATOR_TAG
+
+fn BALANCE_SLOT(owner, id) -> (slot) {
+    mstore(0x00, or(owner, BALANCE_TAG))
+    mstore(0x20, id)
+    slot = sha3(0x00, 0x40)
+}
+
+fn ALLOWANCE_SLOT(owner, spender, id) -> (slot) {
+    mstore(0x00, or(owner, ALLOWANCE_TAG))
+    mstore(0x20, spender)
+    mstore(0x40, id)
+    slot = sha3(0x00, 0x60)
+}
+
+fn OPERATOR_SLOT(owner, spender) -> (slot) {
+    mstore(0x00, or(owner, OPERATOR_TAG))
+    mstore(0x20, spender)
+    slot = sha3(0x00, 0x40)
+}

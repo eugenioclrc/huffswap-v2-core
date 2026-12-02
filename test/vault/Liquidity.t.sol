@@ -31,8 +31,13 @@ contract LiquidityTest is Test {
     event Burn(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares);
     event Sync(bytes32 indexed poolId, uint112 reserve0, uint112 reserve1);
 
+    /// The implementation under test: the Solidity reference here, the Huff port in the *Huff subclass.
+    function _deployVault() internal virtual returns (HuffSwapVault) {
+        return new HuffSwapVault();
+    }
+
     function setUp() public {
-        vault = new HuffSwapVault();
+        vault = _deployVault();
         MockERC20 a = new MockERC20();
         MockERC20 b = new MockERC20();
         a.initialize("A", "A", 18);

@@ -30,6 +30,15 @@ function deployPair(Vm vm, string memory src, address factory, address token0, a
     return PairDeployer(factory).deploy(compile(vm, src), token0, token1);
 }
 
+/// Deploys the Huff vault (src/Vault.huff, no constructor arguments).
+function deployVault(Vm vm) returns (address vault) {
+    bytes memory initcode = compile(vm, "src/Vault.huff");
+    assembly {
+        vault := create(0, add(initcode, 0x20), mload(initcode))
+    }
+    require(vault != address(0), "vault deploy failed");
+}
+
 function compile(Vm vm, string memory _file) returns (bytes memory) {
     string[] memory cmd = new string[](5);
     cmd[0] = "hnc";

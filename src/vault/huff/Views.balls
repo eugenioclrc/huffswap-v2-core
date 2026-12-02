@@ -1,0 +1,72 @@
+extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
+extern REVERT_EMPTY_IF() stack(1, 0) writes(CONTROL_FLOW)
+extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)
+extern ALLOWANCE_SLOT() stack(3, 1) writes(MEMORY)
+extern OPERATOR_SLOT() stack(2, 1) writes(MEMORY)
+
+const MASK112
+const MINIMUM_LIQUIDITY
+const IID_ERC6909
+const IID_ERC165
+
+fn BALANCE_OF() -> () {
+    owner = CALLDATA_ADDRESS<0x04>()
+    mstore(0x00, sload(BALANCE_SLOT(owner, calldataload(0x24))))
+    return(0x00, 0x20)
+}
+
+fn ALLOWANCE() -> () {
+    owner = CALLDATA_ADDRESS<0x04>()
+    spender = CALLDATA_ADDRESS<0x24>()
+    mstore(0x00, sload(ALLOWANCE_SLOT(owner, spender, calldataload(0x44))))
+    return(0x00, 0x20)
+}
+
+fn IS_OPERATOR() -> () {
+    owner = CALLDATA_ADDRESS<0x04>()
+    spender = CALLDATA_ADDRESS<0x24>()
+    mstore(0x00, sload(OPERATOR_SLOT(owner, spender)))
+    return(0x00, 0x20)
+}
+
+fn TOTAL_SUPPLY() -> () {
+    mstore(0x00, sload(add(calldataload(0x04), 0x03)))
+    return(0x00, 0x20)
+}
+
+fn POOLS() -> () {
+    packed = sload(calldataload(0x04))
+    mstore(0x00, and(packed, MASK112))
+    mstore(0x20, and(shr(0x70, packed), MASK112))
+    mstore(0x40, shr(0xe0, packed))
+    return(0x00, 0x60)
+}
+
+fn ORACLES() -> () {
+    id = calldataload(0x04)
+    mstore(0x00, sload(add(id, 0x01)))
+    mstore(0x20, sload(add(id, 0x02)))
+    return(0x00, 0x40)
+}
+
+fn POOL_ID() -> () {
+    token0 = CALLDATA_ADDRESS<0x04>()
+    token1 = CALLDATA_ADDRESS<0x24>()
+    mstore(0x00, token0)
+    mstore(0x20, token1)
+    mstore(0x00, sha3(0x00, 0x40))
+    return(0x00, 0x20)
+}
+
+fn SUPPORTS_INTERFACE() -> () {
+    interfaceId = calldataload(0x04)
+    // a bytes4 argument with dirty low bytes reverts, like Solidity's decoder
+    REVERT_EMPTY_IF(shl(0x20, interfaceId))
+    mstore(0x00, or(eq(interfaceId, IID_ERC6909), eq(interfaceId, IID_ERC165)))
+    return(0x00, 0x20)
+}
+
+fn MINIMUM_LIQUIDITY_VIEW() -> () {
+    mstore(0x00, MINIMUM_LIQUIDITY)
+    return(0x00, 0x20)
+}

@@ -15,7 +15,7 @@ contract UniFactoryStubNoFee {
 /// liquidity amounts itself, so the vault's own choice is checked too. Also tracks the ghost
 /// state the solvency invariant needs (tokens sent straight to the vault).
 contract VaultHandler is Test {
-    HuffSwapVault public vault = new HuffSwapVault();
+    HuffSwapVault public vault;
     ILPToken public uni;
     MockERC20 public v0;
     MockERC20 public v1;
@@ -30,7 +30,8 @@ contract VaultHandler is Test {
     mapping(bytes32 => uint256) public calls;
     mapping(address => uint256) public donated;
 
-    constructor() {
+    constructor(HuffSwapVault vault_) {
+        vault = vault_;
         MockERC20 a = new MockERC20();
         MockERC20 b = new MockERC20();
         (v0, v1) = address(a) < address(b) ? (a, b) : (b, a);
@@ -312,8 +313,13 @@ contract VaultHandler is Test {
 contract VaultDifferentialTest is Test {
     VaultHandler h;
 
+    /// The implementation under test: the Solidity reference here, the Huff port in the *Huff subclass.
+    function _deployVault() internal virtual returns (HuffSwapVault) {
+        return new HuffSwapVault();
+    }
+
     function setUp() public {
-        h = new VaultHandler();
+        h = new VaultHandler(_deployVault());
         targetContract(address(h));
     }
 

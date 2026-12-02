@@ -111,6 +111,11 @@ contract VaultGasTest is Test {
     address[] huffPairs; // A/B, B/C
     address[] uniPairs; // A/B, B/C (Solidity UniswapV2Pair, control for the language difference)
 
+    /// The implementation under test: the Solidity reference here, the Huff port in the *Huff subclass.
+    function _deployVault() internal virtual returns (HuffSwapVault) {
+        return new HuffSwapVault();
+    }
+
     function setUp() public {
         address[3] memory t = [address(new MockERC20()), address(new MockERC20()), address(new MockERC20())];
         _sort(t);
@@ -119,7 +124,7 @@ contract VaultGasTest is Test {
             MockERC20(t[i]).initialize("T", "T", 18);
         }
 
-        vault = new HuffSwapVault();
+        vault = _deployVault();
         bot = new VaultBot(vault);
 
         huffPairs.push(_huffPair(A, B));

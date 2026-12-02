@@ -1,0 +1,45 @@
+// balls-insert-start
+#define macro ALLOWANCE_SLOT() = takes(3) returns(1) {
+    // takes:                      [id, spender, owner]
+    [ALLOWANCE_TAG]             // [id, spender, owner, ALLOWANCE_TAG]
+    or                          // [id, spender, or(ALLOWANCE_TAG, owner)]
+    0x0                         // [id, spender, or(ALLOWANCE_TAG, owner), 0x0]
+    mstore                      // [id, spender]
+    0x20                        // [id, spender, 0x20]
+    mstore                      // [id]
+    0x40                        // [id, 0x40]
+    mstore                      // []
+    0x60                        // [0x60]
+    0x0                         // [0x60, 0x0]
+    sha3                        // [slot]
+    // returns:                    [slot]
+}
+
+#define macro BALANCE_SLOT() = takes(2) returns(1) {
+    // takes:                      [id, owner]
+    [BALANCE_TAG]               // [id, owner, BALANCE_TAG]
+    or                          // [id, or(BALANCE_TAG, owner)]
+    0x0                         // [id, or(BALANCE_TAG, owner), 0x0]
+    mstore                      // [id]
+    0x20                        // [id, 0x20]
+    mstore                      // []
+    0x40                        // [0x40]
+    0x0                         // [0x40, 0x0]
+    sha3                        // [slot]
+    // returns:                    [slot]
+}
+
+#define macro OPERATOR_SLOT() = takes(2) returns(1) {
+    // takes:                      [spender, owner]
+    [OPERATOR_TAG]              // [spender, owner, OPERATOR_TAG]
+    or                          // [spender, or(OPERATOR_TAG, owner)]
+    0x0                         // [spender, or(OPERATOR_TAG, owner), 0x0]
+    mstore                      // [spender]
+    0x20                        // [spender, 0x20]
+    mstore                      // []
+    0x40                        // [0x40]
+    0x0                         // [0x40, 0x0]
+    sha3                        // [slot]
+    // returns:                    [slot]
+}
+// balls-insert-end

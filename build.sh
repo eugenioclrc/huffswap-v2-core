@@ -95,6 +95,23 @@ while read -r sig; do
   seen+="$bucket "
 done < <(sed -n 's/^#define function \([^ ]*\) .*/\1/p' src/LPToken.huff)
 
+# vault: Huff port of src/vault/*.sol (the reference)
+VAULT=(Slots Ledger Views)
+for f in "${VAULT[@]}"; do balls_cached src/vault/huff "$f"; done
+assemble src/vault/huff "${VAULT[@]}"
+$HNC -b src/Vault.huff >/dev/null
+
+# the vault dispatcher: swapInternal is checked before the table, the rest hash to ((sig * 3571) >> 29) & 31
+seen=" "
+while read -r sig; do
+  [[ $sig == swapInternal\(* ]] && continue
+  sel=$(cast sig "$sig")
+  bucket=$(( ((sel * 3571) >> 29) & 31 ))
+  if [[ $seen == *" $bucket "* ]]; then echo "vault dispatcher: $sig collides in bucket $bucket, pick a new hash in src/Vault.huff" >&2; exit 1; fi
+  if ! grep -q "$sel sub not_found jumpi" src/Vault.huff; then echo "vault dispatcher: $sig ($sel) has no jumptable entry in src/Vault.huff" >&2; exit 1; fi
+  seen+="$bucket "
+done < <(sed -n 's/^#define function \([^ ]*\) .*/\1/p' src/Vault.huff)
+
 # pair bytecode -> pair.bytecode and Factory.sol
 PAIR=$($HNC -b src/LPToken.huff)
 printf 'hex"\n%s"\n' "$PAIR" >pair.bytecode

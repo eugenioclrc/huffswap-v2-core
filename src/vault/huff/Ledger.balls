@@ -1,0 +1,90 @@
+extern REQUIRE(err) stack(1, 0) writes(CONTROL_FLOW)
+extern PANIC_IF(code) stack(1, 0) writes(CONTROL_FLOW, MEMORY)
+extern LOCK() stack(0, 0) writes(CONTROL_FLOW, STORAGE)
+extern UNLOCK() stack(0, 0) reads(CONTROL_FLOW) writes(STORAGE)
+extern CALLDATA_ADDRESS(off) stack(0, 1) writes(CONTROL_FLOW)
+extern MIN() stack(2, 1) reads(CONTROL_FLOW)
+extern ERC20_TRANSFER() stack(3, 0) writes(CONTROL_FLOW, MEMORY)
+extern BALANCE_SLOT() stack(2, 1) writes(MEMORY)
+
+const TRANSFER_EVENT
+
+/// Strict balanceOf(this): a failed call or short returndata reverts instead of reading as 0.
+fn _SELF_BALANCE(token) -> (amount) {
+    mstore(0x00, 0x70a08231000000000000000000000000)
+    mstore(0x14, address())
+    ok = staticcall(gas(), token, 0x10, 0x24, 0x20, 0x20)
+    // BalanceReadFailed() = 0x90156b69
+    REQUIRE<0x90156b69>(and(ok, gt(returndatasize(), 0x1f)))
+    amount = mload(0x20)
+}
+
+/// solady safeTransferFrom(token, msg.sender, this, amount): same calldata, same TransferFromFailed().
+fn _TRANSFER_FROM_CALLER(token, amount) {
+    mstore(0x60, amount)
+    mstore(0x40, address())
+    mstore(0x2c, shl(0x60, caller()))
+    mstore(0x0c, 0x23b872dd000000000000000000000000)
+    ok = call(gas(), token, 0x00, 0x1c, 0x64, 0x00, 0x20)
+    // TransferFromFailed() = 0x7939f424
+    REQUIRE<0x7939f424>(and(ok, or(eq(mload(0x00), 0x01), iszero(returndatasize()))))
+}
+
+/// Pulls amount from msg.sender; returns what arrived, capped at amount.
+fn _PULL(token, amount) -> (received) {
+    before = _SELF_BALANCE(token)
+    _TRANSFER_FROM_CALLER(token, amount)
+    afterPull = _SELF_BALANCE(token)
+    // the reference subtracts with checked arithmetic
+    PANIC_IF<0x11>(lt(afterPull, before))
+    delta = sub(afterPull, before)
+    // InsufficientInputAmount() = 0x098fb561
+    REQUIRE<0x098fb561>(delta)
+    received = MIN(delta, amount)
+}
+
+fn _CREDIT(owner, id, amount) {
+    slot = BALANCE_SLOT(owner, id)
+    bal = sload(slot)
+    updated = add(bal, amount)
+    PANIC_IF<0x11>(lt(updated, bal))
+    sstore(slot, updated)
+}
+
+fn _DEBIT(owner, id, amount) {
+    slot = BALANCE_SLOT(owner, id)
+    bal = sload(slot)
+    // InsufficientBalance() = 0xf4d678b8
+    REQUIRE<0xf4d678b8>(iszero(lt(bal, amount)))
+    sstore(slot, sub(bal, amount))
+}
+
+/// EIP-6909 Transfer(caller, sender, receiver, id, amount)
+fn _EMIT_TRANSFER(sender, receiver, id, amount) {
+    mstore(0x00, caller())
+    mstore(0x20, amount)
+    log4(0x00, 0x40, TRANSFER_EVENT, sender, receiver, id)
+}
+
+fn DEPOSIT() -> () {
+    token = CALLDATA_ADDRESS<0x04>()
+    amount = calldataload(0x24)
+    LOCK()
+    received = _PULL(token, amount)
+    _CREDIT(caller(), token, received)
+    _EMIT_TRANSFER(0x00, caller(), token, received)
+    UNLOCK()
+    mstore(0x00, received)
+    return(0x00, 0x20)
+}
+
+fn WITHDRAW() -> () {
+    token = CALLDATA_ADDRESS<0x04>()
+    amount = calldataload(0x24)
+    LOCK()
+    _DEBIT(caller(), token, amount)
+    _EMIT_TRANSFER(caller(), 0x00, token, amount)
+    ERC20_TRANSFER(token, caller(), amount)
+    UNLOCK()
+    stop()
+}

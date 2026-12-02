@@ -1,0 +1,71 @@
+/// @title HuffSwap Vault
+/// @notice Huff port of src/vault/HuffSwapVault.sol, which stays the reference: same ABI, events, errors and
+///         revert data (test/vault/*Huff and test/invariant/VaultEquivalence.t.sol run both).
+/// @dev Storage layout (the views return the same values as the reference for every real pool and account):
+///        pool (reserve0 | reserve1 << 112 | blockTimestampLast << 224)  slot poolId
+///        price0CumulativeLast / price1CumulativeLast                   slot poolId + 1 / poolId + 2
+///        totalSupply[LP id]                                            slot id + 3
+///        balanceOf[owner][id]          keccak(owner | BALANCE_TAG   ‖ id)
+///        allowance[owner][spender][id] keccak(owner | ALLOWANCE_TAG ‖ spender ‖ id)
+///        isOperator[owner][spender]    keccak(owner | OPERATOR_TAG  ‖ spender)
+///      poolId = keccak(token0 ‖ token1) has the same 64-byte shape as a balance preimage; the tag in the
+///      first word keeps balanceOf[token0][uint160(token1)] from landing on that pool's slot.
+///      ponytail: pools(id) / oracles(id) / totalSupply(id) read raw slots, so for an id that is no pool they
+///      can return another family's word where the reference returns 0. No write path takes a raw id.
+
+#include "src/libraries/Errors.huff"
+#include "src/libraries/SafeMath.huff"
+#include "src/libraries/SafeERC20.huff"
+#include "src/libraries/ReentrancyGuard.huff"
+
+#define constant LOCKED_SLOT = 0x00 // transient (EIP-1153)
+#define constant BALANCE_TAG = 0x10000000000000000000000000000000000000000
+#define constant ALLOWANCE_TAG = 0x20000000000000000000000000000000000000000
+#define constant OPERATOR_TAG = 0x30000000000000000000000000000000000000000
+#define constant MASK112 = 0xffffffffffffffffffffffffffff
+#define constant MINIMUM_LIQUIDITY = 0x3e8
+#define constant IID_ERC6909 = 0x0f632fb300000000000000000000000000000000000000000000000000000000
+#define constant IID_ERC165 = 0x01ffc9a700000000000000000000000000000000000000000000000000000000
+
+#define event Transfer(address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount)
+#define event OperatorSet(address indexed owner, address indexed spender, bool approved)
+#define event Approval(address indexed owner, address indexed spender, uint256 indexed id, uint256 amount)
+#define event Mint(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares)
+#define event Burn(bytes32 indexed poolId, address indexed sender, uint256 amount0, uint256 amount1, uint256 shares)
+#define event Sync(bytes32 indexed poolId, uint112 reserve0, uint112 reserve1)
+#define event Swap(bytes32 indexed poolId, address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out)
+
+// literal topics: the BALLS sources reference them as constants
+#define constant TRANSFER_EVENT = 0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859
+#define constant OPERATOR_SET_EVENT = 0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267
+#define constant APPROVAL_EVENT = 0xb3fd5071835887567a0671151121894ddccc2842f1d10bedad13e0d17cace9a7
+#define constant MINT_EVENT = 0x722768ee5d66db018daccc640dcabb605ded7913e80283add7a944f2860dda3a
+#define constant BURN_EVENT = 0x10233e9be68347452703ef9e0fcc6c26dfe90b54044fd9e05acf3944dbbb17cb
+#define constant SYNC_EVENT = 0x873eef580d57e0cb771f209f01cb897b10e832c5b4935801f0b99d7be262ffdf
+#define constant SWAP_EVENT = 0x64ae5535b82d46e990d13e12229a57336b77bc68e7a3f17474e4b5b9338ba86f
+
+/// Reads an address argument; dirty upper bits revert with empty data, like Solidity's ABI decoder.
+#define macro CALLDATA_ADDRESS(off) = takes(0) returns(1) {
+    <off> calldataload          // [x]
+    dup1 0xa0 shr iszero clean jumpi
+    0x00 dup1 revert
+    clean:
+}
+
+/// Reverts with empty data when the condition is true (malformed argument, like Solidity's decoder).
+#define macro REVERT_EMPTY_IF() = takes(1) returns(0) {
+    // [cond]
+    iszero ok jumpi
+    0x00 dup1 revert
+    ok:
+}
+
+/// Panic(uint256 code) when the condition is true: the checked arithmetic the reference relies on.
+#define macro PANIC_IF(code) = takes(1) returns(0) {
+    // [cond]
+    iszero ok jumpi
+    0x4e487b71 0x00 mstore
+    <code> 0x20 mstore
+    0x24 0x1c revert
+    ok:
+}

@@ -25,8 +25,13 @@ contract SwapTest is Test {
         uint256 amount1Out
     );
 
+    /// The implementation under test: the Solidity reference here, the Huff port in the *Huff subclass.
+    function _deployVault() internal virtual returns (HuffSwapVault) {
+        return new HuffSwapVault();
+    }
+
     function setUp() public {
-        vault = new HuffSwapVault();
+        vault = _deployVault();
         a = _token("A");
         b = _token("B");
         c = _token("C");
